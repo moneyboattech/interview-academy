@@ -17,7 +17,7 @@ export function BookmarksPage() {
         </p>
       ) : (
         <div className="overflow-hidden rounded-xl border" style={{ background: 'var(--bg-panel)' }}>
-          {marked.map((l, i) => (
+          {marked.map((l) => (
             <Link key={l!.id} to={`/lesson/${l!.id}`} className="block border-b px-4 py-3 text-sm last:border-b-0 hover:opacity-75">
               <span className="mr-2">🔖</span>
               <span className="font-medium">{l!.title}</span>

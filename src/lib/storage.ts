@@ -60,7 +60,9 @@ export const progress = {
   get: () => state,
   subscribe(fn: () => void) {
     listeners.add(fn)
-    return () => listeners.delete(fn)
+    return () => {
+    listeners.delete(fn)
+  }
   },
   set(mut: (s: ProgressState) => void) {
     state = { ...state }

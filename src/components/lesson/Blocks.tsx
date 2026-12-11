@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import type { LessonBlock } from '@/types'
-import { diagramRegistry, playgroundRegistry } from '@/lib/components'
+import { diagramRegistry } from '@/lib/components'
 import { SteppedFlow } from '@/components/diagrams/SteppedFlow'
 import { PickerSim } from '@/components/diagrams/PickerSim'
 import { ClickTree } from '@/components/diagrams/ClickTree'
@@ -93,9 +93,19 @@ export function BlockView({ block }: { block: LessonBlock }) {
       )
     case 'diagram': {
       const C = diagramRegistry[block.id] ?? SteppedFlow
-      // @ts-expect-error dynamic props
-      return <C {...(block.props ?? {})} title={block.title} />
+      return <C {...(block.props as Record<string, unknown> ?? {})} title={block.title} />
     }
+    case 'picker': {
+      const C = diagramRegistry['picker']
+      return <C {...(block.props as Record<string, unknown> ?? {})} title={block.title} />
+    }
+    case 'compare':
+      return (
+        <aside className="my-4 rounded-xl border-l-4 p-3.5 text-sm leading-relaxed" style={{ background: 'var(--bg-inset)', borderColor: '#475569', color: 'var(--text-2)' }}>
+          <strong style={{ color: 'var(--text)' }}>⚖️ {block.title ?? 'Compare'}</strong>
+          <div className="mt-1">{block.text}</div>
+        </aside>
+      )
     case 'qa':
       return <InlineQA question={block.question} answer={block.answer} />
     case 'kata':
@@ -105,7 +115,7 @@ export function BlockView({ block }: { block: LessonBlock }) {
   }
 }
 
-function OrderedSteps({ steps, title }: { steps: { title: string; detail: string }[]; title?: string }) {
+function OrderedSteps({ steps, title }: { steps: ({ title?: string; detail: string; node?: string; packet?: string; narration?: string })[]; title?: string }) {
   return (
     <div className="my-4">
       {title && <h4 className="mb-2 text-sm font-semibold">{title}</h4>}
@@ -119,7 +129,7 @@ function OrderedSteps({ steps, title }: { steps: { title: string; detail: string
               {i + 1}
             </span>
             <span style={{ color: 'var(--text-2)' }}>
-              <strong style={{ color: 'var(--text)' }}>{s.title}</strong> — {s.detail}
+              <strong style={{ color: 'var(--text)' }}>{s.title ?? s.node ?? ''}</strong> — {s.detail}
             </span>
           </li>
         ))}

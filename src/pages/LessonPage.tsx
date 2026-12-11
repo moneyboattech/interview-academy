@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from '@/lib/router'
 import { findLesson, questionsFor, allLessonIds } from '@/data'
 import { LessonSectionsView } from '@/components/lesson/Blocks'
-import { useProgress, completeLesson, toggleBookmark } from '@/lib/storage'
+import { useProgress, completeLesson, toggleBookmark, setConfidence as progressSetConfidence } from '@/lib/storage'
 import { QuizEngine } from '@/components/quizzes/QuizEngine'
 import { CONFIDENCE, type Confidence, type Track, type Lesson, type Module } from '@/types'
 
@@ -44,10 +44,9 @@ export function LessonPage({ lessonId }: { lessonId: string }) {
     ? `Review round ${Math.min(revision.stage + 1, 5)}${revision.due <= new Date().toISOString().slice(0, 10) ? ' · DUE TODAY' : ` · scheduled next: ${revision.due}`}`
     : null
 
-  const ids = allLessonIds()
-  const idx = ids.indexOf(lesson.id)
-  const prev = idx > 0 ? ids[idx - 1] : undefined
-  const next = idx < ids.length - 1 ? ids[idx + 1] : undefined
+  const idx = allLessonIds.indexOf(lesson.id)
+  const prev = idx > 0 ? allLessonIds[idx - 1] : undefined
+  const next = idx < allLessonIds.length - 1 ? allLessonIds[idx + 1] : undefined
 
   return (
     <div className="anim-fade-up">
@@ -121,7 +120,7 @@ export function LessonPage({ lessonId }: { lessonId: string }) {
                     borderColor: conf === c ? CONF_COLOR[c] : 'var(--border)',
                     color: conf === c ? '#fff' : 'var(--text-3)',
                   }}
-                  onClick={() => setConfidence(lesson.id, c)}
+                  onClick={() => progressSetConfidence(lesson.id, c)}
                 >
                   {CONF_LABEL[c]}
                 </button>

@@ -1967,6 +1967,8 @@ export const dotnetQuiz: QuizQuestion[] = [
     id: 'dn-short-03',
     track: 'dotnet',
     module: 'dotnet-m10',
+    difficulty: 3,
+    type: 'short',
     topic: 'Choose .NET testing strategy',
     question: 'A new .NET 8 microservice is being designed. Describe a practical test strategy (unit / integration / contract / e2e) and where each belongs.',
     keyPoints: [

@@ -139,3 +139,11 @@ function Nav({ to, label, active, onNav, dot, aside }: { to: string; label: stri
 export function trackColor(id: string): string {
   return id === 'azure' ? 'var(--cloud)' : id === 'data' ? 'var(--data)' : 'var(--dotnet)'
 }
+
+export function ProgressBar({ pct, color }: { pct: number; color: string }) {
+  return (
+    <div className="h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-inset)' }}>
+      <div className="h-full rounded-full transition-all duration-700" style={{ width: `${pct}%`, background: color }} />
+    </div>
+  )
+}

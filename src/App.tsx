@@ -12,14 +12,14 @@ function Inner() {
   const { path } = useHashRoute()
 
   let page: React.ReactNode
-  if (path === '/' || path === '/dashboard') page = <Dashboard />
+  if (path === '/' || path === '/dashboard') page = <Dashboard navigate={() => {}} />
   else if (path.startsWith('/track/')) page = <TrackPage trackId={path.split('/')[2] as never} />
   else if (path.startsWith('/lesson/')) page = <LessonPage lessonId={decodeURIComponent(path.split('/')[2] ?? '')} />
   else if (path.startsWith('/practice')) page = <PracticePage />
   else if (path === '/interview') page = <InterviewPage />
   else if (path === '/revision') page = <RevisionPage />
   else if (path === '/bookmarks') page = <BookmarksPage />
-  else page = <Dashboard />
+  else page = <Dashboard navigate={() => {}} />
 
   return <Shell>{page}</Shell>
 }

@@ -10,10 +10,12 @@ export type LessonBlock =
   | { type: 'code'; lang: string; code: string; caption?: string }
   | { type: 'callout'; tone: 'tip' | 'warn' | 'why' | 'compare'; title?: string; text: string }
   | { type: 'table'; headers: string[]; rows: string[][]; caption?: string }
-  | { type: 'steps'; title?: string; steps: { title: string; detail: string }[] }
+  | { type: 'steps'; title?: string; steps: { title?: string; detail: string; node?: string; packet?: string; narration?: string }[] }
   | { type: 'analogy'; text: string }
   | { type: 'diagram'; id: string; props?: Record<string, unknown>; title?: string }
   | { type: 'qa'; question: string; answer: string } // in-lesson inline Q (hidden until revealed)
+  | { type: 'compare'; title?: string; text: string }
+  | { type: 'picker'; props: Record<string, unknown>; title?: string }
   | { type: 'kata' } // placeholder for registered playground component
 
 export interface LessonSection {
@@ -65,7 +67,7 @@ export interface Track {
   id: 'azure' | 'data' | 'dotnet'
   title: string
   short: string
-  colorToken: string // 'cloud' | 'data' | 'dotnet'
+  colorToken?: string
   blurb: string
   modules: Module[]
 }

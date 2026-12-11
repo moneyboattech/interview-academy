@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
 /** Tiny hash router: #/path?params */
 export function useHashRoute(): { path: string; params: URLSearchParams; navigate: (to: string) => void } {
@@ -22,11 +22,12 @@ export function useHashRoute(): { path: string; params: URLSearchParams; navigat
   }
 }
 
-export function Link({ to, className, children, onClick }: { to: string; className?: string; children: ReactNode; onClick?: () => void }) {
+export function Link({ to, className, children, onClick, style }: { to: string; className?: string; children: ReactNode; onClick?: () => void; style?: CSSProperties }) {
   return (
     <a
       href={`#${to}`}
       className={className}
+      style={style}
       onClick={onClick}
     >
       {children}

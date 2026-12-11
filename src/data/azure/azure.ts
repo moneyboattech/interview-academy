@@ -50,6 +50,7 @@ export const azureModules: Module[] = [
               },
               {
                 type: 'diagram',
+                id: 'steppedflow',
                 title: 'Trace a resource creation through ARM',
                 props: {
                   steps: [
@@ -96,7 +97,7 @@ export const azureModules: Module[] = [
                 text: 'A payments team at a mid-size company typically has: one subscription per environment (prod, staging, dev), a `payments-prod` resource group holding the API app, its SQL database, Key Vault and Application Insights, and a platform-level policy that denies resources without a `costcenter` tag. The API and database deploy together as one Bicep module set into one resource group so rollback and cost attribution are trivial. A shared networking team separately owns the hub VNet resource group.',
               },
               {
-                type: 'compare',
+                type: 'callout',
                 tone: 'compare',
                 title: 'AWS equivalent',
                 text: 'AWS accounts ≈ subscriptions, AWS Organizations SCPs ≈ management group policies, tags-based grouping ≈ resource groups (but no atomic RG delete — CloudFormation stacks are the closest analogue), and CloudControl/CloudFormation ≈ ARM. Key difference: Azure has one ARM control plane for everything; AWS control planes are per-service.',
@@ -259,7 +260,7 @@ export const azureModules: Module[] = [
                 text: 'Latency between zones is ~1–2 ms (traffic crosses the metro network). RTO/RPO then become your design targets: RTO = how fast can you restore service, RPO = how much data loss you tolerate. Geo-replication choices trade RPO against replication lag — geo-redundant storage (GRS) typically seconds-to-minutes RPO across the paired region.',
               },
               {
-                type: 'compare',
+                type: 'callout',
                 tone: 'compare',
                 title: 'AWS mapping',
                 text: 'Azure region ≈ AWS region; Azure AZ ≈ AWS AZ. Differences: (1) Azure pairs regions for guaranteed one-direction replication for some services, AWS has no strict pairing concept; (2) Azure "availability set" is a VM-only rack-diversity construct (like placing instances on separate underlying hardware) — in AWS you get fault diversity automatically within an AZ.',
@@ -1063,7 +1064,7 @@ export const azureModules: Module[] = [
         mentalModel:
           'AKS is EKS with Entra identity: Azure runs the brain, you run the muscle; the interesting interview territory is what you own.',
         thirtySecondAnswer:
-          'AKS is managed Kubernetes: the control plane is Azure\'s, node pools are mine. I run a system pool for cluster add-ons, user pools for workloads, and spot pools for interruptible jobs, all zone-spread. Traffic enters via an ingress (NGINX, or AGIC to route through a real App Gateway), Standard LB balances across zones, and Azure CNI or overlay decides whether pods get real VNet IPs. Scaling combines HPA for pods, cluster autoscaler for nodes and KEDA for queue-driven load. Auth is workload identity federated from an Entra managed identity; secrets mount via Key Vault CSI from ACR-backed images.',
+          'AKS is managed Kubernetes: the control plane is Azure\'\'s, node pools are mine. I run a system pool for cluster add-ons, user pools for workloads, and spot pools for interruptible jobs, all zone-spread. Traffic enters via an ingress (NGINX, or AGIC to route through a real App Gateway), Standard LB balances across zones, and Azure CNI or overlay decides whether pods get real VNet IPs. Scaling combines HPA for pods, cluster autoscaler for nodes and KEDA for queue-driven load. Auth is workload identity federated from an Entra managed identity; secrets mount via Key Vault CSI from ACR-backed images.',
         interview: [
           {
             kind: 'concept',
@@ -1467,7 +1468,7 @@ export const azureModules: Module[] = [
           { term: 'Service Endpoint', def: 'Subnet-level Azure-backbone route to a PaaS service, no private IP' },
         ],
         mentalModel:
-          'Private corridor from your building straight to the service\'s back door, with a directory (DNS) that everyone must actually use. Skip the DNS part and everyone still walks to the street door.',
+          'Private corridor from your building straight to the service\'\'s back door, with a directory (DNS) that everyone must actually use. Skip the DNS part and everyone still walks to the street door.',
         thirtySecondAnswer:
           'Private Link gives PaaS a private face: a Private Endpoint is a NIC in my VNet with a private IP mapped to that specific storage account or SQL server, and I disable public access. The DNS story is what makes or breaks it — I link the privatelink.* private DNS zone so the public FQDN resolves to the private IP inside my VNet, and for on-prem I publish resolution via Azure DNS Private Resolver. Service Endpoints are the lighter, subnet-level alternative with no private IP and higher exfiltration surface.',
         interview: [
@@ -1603,7 +1604,7 @@ export const azureModules: Module[] = [
                   scenarios: [
                     { scenario: 'SQL Server VMs in a VNet need a stable internal IP for Always On availability-group listener.', correct: 0, explanation: 'Internal Standard LB provides the private VIP for the listener — classic L4 in-VNet pattern.', wrong: { 1: 'Public exposure for a database tier is exactly what you must not do.', 2: 'L7 gateway adds nothing for non-HTTP DB traffic.', 3: 'Front Door is HTTP/S only, for global web traffic.' } },
                     { scenario: 'Public web app, single region, two app server pools split by /api and /shop, needs WAF and TLS termination.', correct: 2, explanation: 'App Gateway v2 does path routing, TLS termination and WAF — the textbook regional web tier pick.', wrong: { 0: 'Internal and no L7 — nothing public can route here.', 1: 'L4 cannot inspect paths to split pools and cannot run WAF rules.', 3: 'Front Door helps if global; for one region it adds cost without solving path routing better than App Gateway (and can still sit in front later).' } },
-                    { scenario: 'Users across Europe and Asia; you want TLS at the edge and automatic failover to a second region on primary outage.', correct: 3, explanation: 'Front Door is the global, anycast, edge-TTLS, health-probe-driven failover layer for HTTP/S across regions.', wrong: { 0: 'Internal L4 — wrong scope entirely.', 2: 'Regional gateway cannot fail across regions.', 1: 'Regional public LB, single-region.' } },
+                    { scenario: 'Users across Europe and Asia; you want TLS at the edge and automatic failover to a second region on primary outage.', correct: 3, explanation: 'Front Door is the global, anycast, edge TLS, health-probe-driven failover layer for HTTP/S across regions.', wrong: { 0: 'Internal L4 — wrong scope entirely.', 2: 'Regional gateway cannot fail across regions.', 1: 'Regional public LB, single-region.' } },
                   ],
                 },
               },
@@ -1618,7 +1619,7 @@ export const azureModules: Module[] = [
                 items: [
                   'Backend pool = set of targets (VM NICs/IPs, VMSS instances, IP addresses) a balancer distributes to.',
                   'Health probe = per-target liveness check configuring routing decisions.',
-                  'SNAT = load balancer\'s outbound source-NAT for internet egress from private backends.',
+                  'SNAT = load balancer\'\'s outbound source-NAT for internet egress from private backends.',
                   'Listener = L7 binding (port, cert, hostname) on App Gateway / Front Door.',
                   'WAF policy = OWASP/bot/custom rule set applied at App Gateway or Front Door.',
                   'Session affinity = keeping a client on the same backend across requests (cookie or tuple hash).',
@@ -1645,7 +1646,7 @@ export const azureModules: Module[] = [
         mentalModel:
           'Layers: street toll (L4) → hotel reception (regional L7, WAF) → global concierge (Front Door). Pick by what must be seen: headers/paths → L7; connections only → L4; cross-planet → Front Door.',
         thirtySecondAnswer:
-          'Load Balancer is Azure\'s regional L4: pass-through TCP/UDP distributor with health probes and a free Standard tier — right for DB listeners, internal VIPs, non-HTTP traffic. Application Gateway is regional L7: TLS termination, host/path routing, session affinity, WAF and autoscaling in v2 — right for public web apps that need inspection or routing. When the need goes global, Front Door provides anycast, edge TLS, CDN and cross-region failover, and can sit in front of an App Gateway per region.',
+          'Load Balancer is Azure\'\'s regional L4: pass-through TCP/UDP distributor with health probes and a free Standard tier — right for DB listeners, internal VIPs, non-HTTP traffic. Application Gateway is regional L7: TLS termination, host/path routing, session affinity, WAF and autoscaling in v2 — right for public web apps that need inspection or routing. When the need goes global, Front Door provides anycast, edge TLS, CDN and cross-region failover, and can sit in front of an App Gateway per region.',
         interview: [
           {
             kind: 'concept',
@@ -4117,8 +4118,8 @@ export const azureModules: Module[] = [
                 text: 'App Insights ≈ CloudWatch (Logs + Insights queries) plus X-Ray for distributed tracing. Sampling ≈ X-Ray sampling rules; Application Map ≈ X-Ray service map. OpenTelemetry is the modern cross-cloud standard, so a well-instrumented .NET app exports to either.',
               },
               {
-                type: 'picker',
-                id: 'diagram',
+                type: 'diagram',
+                id: 'picker',
                 props: {
                   title: 'APM diagnosis picks',
                   options: ['Sampling', 'Distributed tracing', 'Custom metrics', 'Availability tests'],
@@ -4537,5 +4538,524 @@ export const azureModules: Module[] = [
       },
     ],
   },
+  {
+    id: 'azure-m10',
+    title: 'Reliability & Architecture',
+    blurb: 'Front Door, autoscaling, HA/DR patterns, cost levers and a production architecture you can draw on a whiteboard — tying the whole track together.',
+    lessons: [
+      {
+        id: 'azure-frontdoor',
+        title: 'Front Door & Global Load Balancing',
+        priority: 'must',
+        minutes: 11,
+        summary:
+          'Azure Front Door is the global L7 entry: anycast edge with TLS termination, CDN caching, health-probe-driven multi-region failover and WAF. It is the layer that makes multi-region designs one URL for users.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'Front Door is a global hotel concierge with branches everywhere: whichever branch a guest walks into, the concierge routes them to the currently-healthiest hotel (region), hands them a welcome pack at the door (edge TLS + cached static content), and screens suspicious guests before they enter (WAF).',
+              },
+              {
+                type: 'p',
+                text: '**Key concepts**: anycast public IP (user connects to nearby edge), **origins/origin groups** (your backends across regions), **routing rules** (path/host → origin group), **health probes** (per-origin, drive failover), **edge caching** (cacheable static/dynamic with rules), **WAF** at edge, **TLS termination at edge** (or end-to-end to origins). Compared to the regional layer: Front Door is global L7 (App Gateway is regional L7, LB is regional L4 — see networking module). Front Door also fronts private origins via Private Link (Premium tier), hiding public exposure of backends.',
+              },
+              {
+                type: 'callout',
+                tone: 'why',
+                text: 'Front Door is the only Azure service that can give one global endpoint plus automatic cross-region failover at HTTP level; a regional App Gateway or LB cannot. If the interview is "design for global users and survive a region loss", Front Door is the first box you draw. Also the CDN caching story: static assets and even dynamic content with cache rules get served at edge, taking load off origins.',
+              },
+              {
+                type: 'diagram',
+                id: 'steppedflow',
+                title: 'Global request through Front Door',
+                props: {
+                  steps: [
+                    { node: 'User (Asia)', packet: 'HTTPS', narration: 'Connects to anycast edge', detail: 'DNS/anycast routes to the nearby Front Door PoP, not to your origins — first byte served from local edge.' },
+                    { node: 'Edge PoP', packet: 'TLS', narration: 'TLS terminated, WAF applied, cache consulted', detail: 'Certificate at edge; WAF rules; cacheable assets (and cache-eligible dynamic with rules) served here without touching the origin.' },
+                    { node: 'Routing rules', narration: 'Path/host → origin group', detail: 'e.g. /api → app origin group, static → CDN cache; origin group has priority-based origins (primary region first, secondary fallback).' },
+                    { node: 'Health probes', packet: 'probe', narration: 'Failover decision', detail: 'Per-origin probes with thresholds; an unhealthy primary is deprioritised automatically — cross-region failover in seconds to a minute.' },
+                    { node: 'Origin (App Gateway)', packet: 'HTTPS', narration: 'Delivery to the regional layer', detail: 'Front Door → App Gateway (regional WAF/path) → App Service/AKS, with Private Link origin option hiding backends from the internet.' },
+                  ],
+                },
+              },
+              {
+                type: 'diagram',
+                id: 'picker',
+                props: {
+                  title: 'Global routing picks',
+                  options: ['Front Door', 'App Gateway', 'Traffic Manager', 'Standard LB'],
+                  scenarios: [
+                    { scenario: 'Users in EU and APAC get sub-100ms responses with automatic failover to a second region when the first dies.', correct: 0, explanation: 'Front Door: anycast edge + health-probe failover across origin groups — the only option here that is global L7 with automatic cross-region routing.', wrong: { 1: 'App Gateway is regional — no cross-region awareness or edge presence.', 2: 'Traffic Manager is DNS-based global routing (L3-ish): works for failover but cannot terminate TLS, cache, or run WAF at edge — and DNS TTLs slow failover.', 3: 'Standard LB is regional L4 — no global scope.' } },
+                    { scenario: 'You must do path-based routing and WAF within one region for a web app, no global need.', correct: 1, explanation: 'App Gateway v2: regional L7 with TLS termination, path/host rules, WAF, autoscaling — the right regional layer.', wrong: { 0: 'Front Door adds cost and is built for global; a regional-only need is served more directly by App Gateway.', 2: 'Traffic Manager does not inspect paths or run WAF.', 3: 'L4 balancer has no path routing or WAF.' } },
+                    { scenario: 'Two backend IPs for a non-HTTP internal service (e.g. custom TCP app) need load balancing inside a VNet.', correct: 3, explanation: 'Internal Standard LB: regional L4, private VIP, pass-through for TCP — exactly the non-HTTP internal case.', wrong: { 0: 'Front Door is HTTP/S only.', 2: 'Traffic Manager is DNS-based, not for private TCP traffic.', 1: 'App Gateway is L7/HTTP only.' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'realworld',
+            title: 'Real-world usage',
+            blocks: [
+              {
+                type: 'p',
+                text: 'Realistic chain: Front Door (with WAF, edge cache for assets) → per-region App Gateway (regional WAF, path routing) → App Service/Container Apps/AKS backends in two regions, with Front Door origin group prioritising the primary. Static assets cached at edge; dynamic cache rules off by default. Private Link fronting to hide backends in Premium. Front Door rules engine does header/redirect manipulation (e.g. enforce www, security headers).',
+              },
+              {
+                type: 'callout',
+                tone: 'compare',
+                title: 'AWS mapping',
+                text: 'Front Door ≈ CloudFront (edge, TLS, CDN) + Route 53 (global endpoint) + part of Global Accelerator (anycast) with rules-based routing ≈ EventBridge-style rules; App Gateway ≈ ALB; Traffic Manager ≈ Route 53 simple/failover records.',
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Front Door = global L7 anycast CDN + WAF + failover layer.',
+                  'Origin / origin group = backend (and its failover set) per region.',
+                  'Routing rule = path/host → origin group mapping.',
+                  'Health probe = per-origin liveness for failover decisions.',
+                  'Traffic Manager = DNS-based global routing (no edge TLS/cache).',
+                  'Rules engine = Front Door header/redirect/cache manipulation layer.',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'Front Door = global L7 anycast: edge TLS, CDN caching, WAF, health-based cross-region failover.',
+          'Chain: Front Door → App Gateway (regional L7/WAF) → regional backends.',
+          'Traffic Manager is DNS-based (no edge), LB is regional L4, App Gateway regional L7.',
+          'Private Link origin (Premium) hides backends from the public internet.',
+          'Failover speed depends on probe interval and DNS/anycast — expect seconds to a minute, not instant.',
+        ],
+        terminology: [
+          { term: 'Front Door', def: 'Global L7 anycast CDN+WAF+failover service' },
+          { term: 'Origin group', def: 'Set of regional backends Front Door routes to with failover priorities' },
+          { term: 'Anycast', def: 'Same IP announced from many edge locations; nearest edge serves' },
+          { term: 'Traffic Manager', def: 'DNS-based global traffic routing (no edge TLS/WAF/cache)' },
+          { term: 'Rules engine', def: 'Front Door feature for header/redirect/cache manipulation' },
+        ],
+        mentalModel:
+          'Global concierge: nearby branch serves at the door (edge TLS/cache/WAF) and routes to the healthiest regional hotel.',
+        thirtySecondAnswer:
+          'Front Door is the global layer: anycast edge terminates TLS, applies WAF, serves cacheable content, and routes by path/host rules to origin groups with health-probe-driven failover across regions — the only Azure service that gives one URL plus automatic regional failover. I stack it above a per-region App Gateway (regional WAF/path) and backends in each region; Premium lets me front private origins via Private Link. Compared to Traffic Manager (DNS-based, no edge) or regional LB/App Gateway, Front Door is the global HTTP answer.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'Front Door vs App Gateway vs Traffic Manager vs Load Balancer — when is each the right layer?',
+            answer: 'Front Door: global L7, edge TLS/cache, anycast, cross-region failover. App Gateway: regional L7 (TLS termination, path routing, WAF). Traffic Manager: DNS-based global routing without edge TLS/cache/WAF (works for endpoints Front Door cannot front, e.g. non-HTTP). Load Balancer: regional L4 for TCP/UDP. Often combined: Front Door → App Gateway → backends.',
+            explanation: 'The flagship layering question.',
+            testing: 'Whether they can place each on its correct layer.',
+            commonWrong: 'Substituting App Gateway for Front Door on a global design, or Traffic Manager where edge TLS/WAF is required.',
+          },
+          {
+            kind: 'concept',
+            question: 'How does Front Door know to fail over, and how fast is it, really?',
+            answer: 'Per-origin health probes (interval configurable down to ~30s, threshold of failures); when the primary fails probes, the origin group favours the next priority origin. Failover is fast but not instant — expect seconds to about a minute depending on probe settings, and cached content may briefly serve. Pair with per-region monitoring so you also know from inside.',
+            explanation: 'Realistic latency expectations.',
+            testing: 'Whether they distinguish design intent from actual timings.',
+            commonWrong: 'Claiming instant failover.',
+          },
+          {
+            kind: 'concept',
+            question: 'What does edge caching in Front Door give you, and what must you be careful about?',
+            answer: 'Reduced origin load and latency for cacheable responses (static assets, cacheable dynamic content via rules). Care: cache keys/TTLs, invalidation on deploy (purge cache or version assets with content-hash filenames), auth/security implications of caching personalized responses, and double-cache interference with an outer CDN.',
+            explanation: 'CDN nuances interviewers like.',
+            testing: 'Whether they understand cache invalidation risk.',
+            commonWrong: 'Blindly enabling "cache everything" on dynamic endpoints.',
+          },
+          {
+            kind: 'concept',
+            question: 'How does Front Door WAF differ from App Gateway WAF?',
+            answer: 'Front Door WAF runs at the global edge (blocked before hitting origins, protects against volumetric/exploitative abuse globally); App Gateway WAF runs regionally (protects the backend in that region, deeper regional controls). Both support OWASP CRS rules and custom rules — many designs run both (edge WAF as first line, regional WAF as second).',
+            explanation: 'WAF layering.',
+            testing: 'Whether they can place security controls at the right layer.',
+            commonWrong: 'Thinking one WAF replaces the other.',
+          },
+          {
+            kind: 'scenario',
+            question: 'You have a multi-region web app in two Azure regions. Draw the chain from a user in India hitting the site.',
+            answer: 'User → anycast edge (Front Door) → TLS/WAF/cache at edge → routing rule → App Gateway in the healthier region (regional WAF, path routing) → App Service/Container Apps/AKS pods in that region. Static assets from edge cache, dynamic to origin. Backends hidden behind Private Link origins (Premium) or firewalled. Cross-region failover automatic on probe failure; data still single-region unless the DR design (module 1/Front Door pairing) replicates it.',
+            explanation: 'Full global architecture design.',
+            testing: 'Layer-by-layer reasoning, not just naming Front Door.',
+            commonWrong: 'Mixing in a CDN between Front Door and origins without cache rules, or leaving App Gateway out and losing regional path routing.',
+          },
+          {
+            kind: 'followup',
+            question: 'If I want to enforce a single region failover only when primary is unavailable (manual control), what changes?',
+            answer: 'Traffic Manager with a priority profile and manual endpoint state, or Front Door origin priority with probing disabled / one origin only — or keep Front Door but disable automated failover so you can validate/decide before switching, accepting slower MTTR. Choose by tolerance vs control trade-off.',
+            explanation: 'Failover policy nuance.',
+            testing: 'Whether they can dial automation.',
+            commonWrong: 'Treating automatic failover as the only mode.',
+          },
+        ],
+        sources: [
+          { label: 'Front Door overview', url: 'https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview' },
+          { label: 'Front Door routing methods', url: 'https://learn.microsoft.com/en-us/azure/frontdoor/routing-methods' },
+          { label: 'Front Door with Private Link origins', url: 'https://learn.microsoft.com/en-us/azure/frontdoor/private-link' },
+        ],
+      },
+      {
+        id: 'azure-scaling-ha',
+        title: 'Autoscaling & HA Patterns',
+        priority: 'must',
+        minutes: 14,
+        summary:
+          'Autoscaling on Azure: App Service autoscale rules, Functions scale controller, AKS HPA + cluster autoscaler + KEDA — all reactive to demand. HA means zone-redundant SKUs inside a region; DR means a plan in the paired region (see the regions lesson). The interview test: what to scale, by what signal, and what failure each choice actually survives.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'Autoscaling is a restaurant: when the dining room is full you bring in more waiters (scale out); when it empties, you send some home (scale in). HA is having a second kitchen in the building (zone) so a fuse blow does not close the restaurant; DR is a partner restaurant across town that can serve your menu if the whole street closes.',
+              },
+              {
+                type: 'p',
+                text: 'Scaling options by service: **App Service** autoscale rules (CPU/memory/HTTP queue/schedule, scale out instances on metric, scale in with cool-down), serverless **Functions/Container Apps** scale on triggers (incl. to zero), **AKS** HPA (pods on CPU/memory/custom metrics) + cluster autoscaler (nodes) + KEDA (event sources like queue depth). HA inside a region = **zone redundancy** (App Service with ≥2 instances, zone-redundant AKS/SQL/CMKs — see regions lesson). **DR across regions** = geo-replication / paired region with RTO/RPO targets: active-passive (standby in paired region, warm or cold), active-active (both serve, data partitioned or replicated), or backup-based restore (cheapest, slowest).',
+              },
+              {
+                type: 'callout',
+                tone: 'warn',
+                title: 'Scale-in is trickier than scale-out',
+                text: 'Removing an instance while it is mid-request loses requests (App Service), or evicts pods (AKS, mitigated by PDB). Design scale-in: minimum instance counts, slow cool-downs (15–20 min), connection draining, and for AKS PodDisruptionBudgets plus pre-scaled capacity at scale-in. Scale-out latency matters too: pre-warm before predictable peaks (schedule-based autoscale), not after the queue overflows.',
+              },
+              {
+                type: 'diagram',
+                id: 'steppedflow',
+                title: 'Scaling across services',
+                props: {
+                  steps: [
+                    { node: 'Traffic surges', packet: '5x', narration: 'Demand rises', detail: 'Same principle on every service: a signal (metric/queue depth/event rate) exceeds a threshold.' },
+                    { node: 'App Service', packet: 'instances', narration: 'Instances +1 to limit', detail: 'Autoscale rule with CPU/HTTP-queue threshold, cool-down windows to avoid flap; schedule-based pre-warm for known peaks.' },
+                    { node: 'AKS', packet: 'HPA', narration: 'Pods +N via HPA; nodes via cluster autoscaler', detail: 'HPA scales pods within node capacity; cluster autoscaler adds nodes when pods stay Pending; KEDA scales on queue/event metrics.' },
+                    { node: 'Functions/CA', packet: 'scale', narration: 'Scale controller reacts to trigger', detail: 'Backlog/concurrency-driven; can shrink to zero when idle, paying cold-start on next burst.' },
+                    { node: 'Traffic drops', narration: 'Scale-in with cool-down + draining', detail: 'Minimum floors to keep warm capacity, PDBs on AKS, connection draining — the scale-in is where designs actually fail.' },
+                  ],
+                },
+              },
+              {
+                type: 'diagram',
+                id: 'picker',
+                title: 'Resilience picks',
+                props: {
+                  title: 'Which design fits?',
+                  options: ['Zone-redundant (in-region)', 'Active-passive DR (paired region)', 'Active-active (multi-region)', 'Backup-based DR'],
+                  scenarios: [
+                    { scenario: 'E-commerce site must survive a datacenter loss with no downtime; no cross-region latency needed.', correct: 0, explanation: 'Zone-redundant SKUs (SQL ZRS/GZRS, AKS across zones, App Service ≥2 instances zones) give in-region datacenter-loss survival with minimal latency cost.', wrong: { 1: 'DR in paired region is for whole-region loss — overshot for a datacenter event, adds complexity and cost.', 2: 'Active-active serves two regions; the scenario is a single datacenter failure, not a regional one.', 3: 'Backups restore after the fact — downtime, not "no downtime".' } },
+                    { scenario: 'Financial data must survive a whole-region outage with an RPO of minutes and near-automatic failover.', correct: 1, explanation: 'Active-passive DR into the paired region with geo-replication (auto-failover SQL, GRS storage) plus redeploy runbook — the classic DR design with explicit RTO/RPO (module 1 concept).', wrong: { 0: 'Zone-redundancy does not survive a region loss.', 2: 'Active-active is a higher tier than the scenario needs (cost/complexity) unless writes must be continuous in both regions.', 3: 'Backup-based restore has hours of RPO, not minutes, and longer RTO.' } },
+                    { scenario: 'A daily-report batch that is not critical if a region goes down for a day.', correct: 3, explanation: 'Backup-based DR (or even none + re-run) is proportionate — matching cost to criticality is the interview answer they want, not always the most expensive option.', wrong: { 0: 'Zone redundancy would keep the region alive but for a non-critical batch is wasted spend.', 1: 'Geo-replication and standby for a batch job is disproportionate.', 2: 'Active-active for a daily batch is a severe over-engineering.' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'realworld',
+            title: 'Real-world usage',
+            blocks: [
+              {
+                type: 'p',
+                text: 'Realistic prod design: App Service P2v3 with 2 instances min across zones, autoscale to 10 on HTTP queue length; AKS with cluster autoscaler 3–10 nodes, HPA on the API deployments, KEDA on a Service Bus queue; Functions queue consumers with scale-to-zero. DR plan: paired-region deployment via the same Bicep, geo-replicated SQL auto-failover groups, GZRS storage, and a documented RTO/RPO (e.g. RTO 30 min, RPO 5 min), tested twice a year. Cost levers merged in: reservations on steady instances, spot pools for batch, right-sizing via App Advisor.',
+              },
+              {
+                type: 'callout',
+                tone: 'compare',
+                title: 'AWS mapping',
+                text: 'App Service autoscale ≈ ASG with scaling policies; Functions scale controller ≈ Lambda concurrency; HPA + cluster autoscaler ≈ Kubernetes standard tools (EKS/KEDA on AWS too). Zone-redundant SKUs ≈ multi-AZ deployments; GZRS/GRS ≈ CRR; active-passive DR ≈ pilot light/warm standby patterns.',
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Autoscale rule = threshold + direction + cool-down for scale-in/out.',
+                  'HPA / cluster autoscaler = pod-level vs node-level scaling in AKS.',
+                  'KEDA = event-source-driven autoscaler (queues, topics, metrics).',
+                  'Zone redundancy = intra-region HA (module 1 concept).',
+                  'Active-passive DR = warm/cold standby in paired region with RTO/RPO targets.',
+                  'Business continuity target = RTO (time to restore) and RPO (data loss tolerated).',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'Scale on the right signal: CPU/memory for compute-bound, queue depth/HTTP-queue for backlog, schedule for known peaks.',
+          'Scale-in is the hard part: cool-downs, minimum counts, draining, PDBs.',
+          'HA in-region (zone-redundancy) is different from DR in the paired region — don\'\'t conflate.',
+          'Active-passive vs active-active vs backup-based: pick by RTO/RPO and cost.',
+          'Cost levers: reservations, spot for interruptible work, scale-to-zero for spiky work.',
+        ],
+        terminology: [
+          { term: 'Autoscale rule', def: 'Metric-based scale-out/in policy (App Service, VMSS)' },
+          { term: 'HPA', def: 'Kubernetes horizontal pod autoscaler' },
+          { term: 'KEDA', def: 'Event-driven autoscaler (queues, topics, metrics) built into Container Apps' },
+          { term: 'Active-passive DR', def: 'Standby region ready for failover with an RTO/RPO target' },
+          { term: 'Cool-down', def: 'Time after a scale action before allowing another (prevents flap)' },
+          { term: 'PDB', def: 'PodDisruptionBudget — Kubernetes guard on concurrent evictions' },
+        ],
+        mentalModel:
+          'Restaurant: scale waiters by demand (autoscale), keep a spare kitchen (zone redundancy), partner across town (DR).',
+        thirtySecondAnswer:
+          'Autoscaling choices per service: App Service autoscale rules on CPU/HTTP-queue with cool-down and scheduled pre-warm; Functions/Container Apps scale on triggers to zero; AKS combines HPA for pods, cluster autoscaler for nodes and KEDA for event sources. HA is in-region zone-redundant SKUs; DR is a paired-region plan built on RTO/RPO targets — active-passive with geo-replication, active-active for continuous availability, or backup-based restore when the workload is not critical. Scale-in needs cool-downs, minimums, draining and PDBs; cost levers are reservations, right-sizing, and spot for interruptible work.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'What signal do you scale on for each of app/API, queue consumer, and a batch service?',
+            answer: 'App/API: CPU/memory or HTTP-queue length; better, custom metrics like request time if available. Queue consumer: queue depth/arrival rate (KEDA trigger, or Functions scale controller). Batch service: schedule-based pre-warm, or per-job scaling (spot/Container Apps job). Pick the signal that reflects work-to-do, not just compute load — a CPU rule on an IO-bound service scales too late.',
+            explanation: 'Autoscale signal design.',
+            testing: 'Whether they match signal to workload.',
+            commonWrong: 'Defaulting to CPU everywhere.',
+          },
+          {
+            kind: 'concept',
+            question: 'Why is scale-in harder than scale-out, and what guards do you set?',
+            answer: 'Scale-in removes live capacity mid-request — lost requests on App Service or evicted pods on AKS. Guards: cool-down windows (15–20 min), minimum instance floors, connection draining/PDBs, avoiding aggressive thresholds, schedule-based pre-warm for known peaks, and monitoring flap (too many scale events) as a bug signal.',
+            explanation: 'The often-forgotten half of autoscaling.',
+            testing: 'Operational depth.',
+            commonWrong: 'Treating scale-in as a symmetric operation to scale-out.',
+          },
+          {
+            kind: 'concept',
+            question: 'Zone-redundancy vs DR — what exactly does each survive?',
+            answer: 'Zone-redundancy survives datacenter/zone loss inside one region (same metro, low latency). DR survives region loss, via paired-region replication and failover runbook. They are different layers of the failure onion; you often use both (zone-redundant primary + DR plan), see the regions lesson for the unit model.',
+            explanation: 'Layer separation.',
+            testing: 'Whether they link to the fundamentals lesson rather than conflating.',
+            commonWrong: 'Calling zone-redundancy "DR", or DR "just more zones".',
+          },
+          {
+            kind: 'scenario',
+            question: 'Your traffic doubles every Monday 9–11am. How do you handle it without over-provisioning?',
+            answer: 'Schedule-based autoscale pre-warming (increase capacity ahead of 9am, cool back at 11am) plus metric-based rules to catch surprises; Functions/Container Apps scale-to-zero would be ideal if the workload is bursty but stateful compute needs warm capacity. Also cost-manage idle capacity with reservations on the baseline and autoscale for peaks; cache heavily on hot endpoints to keep the peak narrower.',
+            explanation: 'Predictive vs reactive scaling.',
+            testing: 'Whether they combine schedules and metrics sensibly.',
+            commonWrong: 'Reactive-only scaling that arrives after the queue overflows.',
+          },
+          {
+            kind: 'scenario',
+            question: 'A regional outage hit; your app ran in one region with zone-redundancy. What happened and what did your DR plan save?',
+            answer: 'Zone-redundancy was irrelevant — the whole region failed. DR kicked in: paired-region failover (geo-replicated SQL auto-failover or restore, GRS storage, Bicep redeploy to paired region), RTO measured from detection to serving. What you still lose: in-region-only data (any service not geo-replicated), and DNS/edge routing changes (Front Door origin switch). Post-incident review: which resources were not geo-replicated, and whether RTO/RPO were met.',
+            explanation: 'Real incident post-mortem.',
+            testing: 'Whether they can narrate a realistic regional outage response.',
+            commonWrong: 'Believing zone-redundancy covers a regional failure, or promising no data loss.',
+          },
+          {
+            kind: 'followup',
+            question: 'If the app must serve users in two geographical areas with data residency constraints, how do you design?',
+            answer: 'Data residency forces separate data stores per geography — design becomes multi-tenant-by-geography: Front Door routes by region to per-region stacks (each with its own data store and DR in a suitable geography), identity federated across tenants, and data-locality rules enforced at the service layer. Latency improves because traffic is localised; cross-region consistency is not achievable across the residency boundary.',
+            explanation: 'Residency-aware architecture.',
+            testing: 'Whether they know residency constrains replication.',
+            commonWrong: 'Assuming geo-replication between arbitrary regions satisfies residency.',
+          },
+        ],
+        sources: [
+          { label: 'App Service scaling', url: 'https://learn.microsoft.com/en-us/azure/azure-monitor/autoscale/autoscale-overview' },
+          { label: 'AKS scaling options', url: 'https://learn.microsoft.com/en-us/azure/aks/concepts-scale' },
+          { label: 'Azure reliability (HA/DR)', url: 'https://learn.microsoft.com/en-us/azure/architecture/framework/resiliency/overview' },
+          { label: 'Cost Management overview', url: 'https://learn.microsoft.com/en-us/azure/cost-management-billing/cost-management/overview-cost-mgt' },
+        ],
+      },
+      {
+        id: 'azure-arch-patterns',
+        title: 'Production Patterns & Cost',
+        priority: 'good',
+        minutes: 12,
+        summary:
+          'A reference production architecture that strings the whole track together — Front Door, App Service/Functions, Service Bus, Cosmos/SQL, Redis, Key Vault, Monitor — plus the cost levers that keep the bill explainable.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'A production architecture is a recipe: each ingredient (service) chosen for a reason, layered so failures localise and costs stay explainable. This lesson is the full recipe — the interview answer to "design a production system on Azure, end to end".',
+              },
+              {
+                type: 'p',
+                text: 'Reference pattern for a .NET SaaS API: **Front Door**(WAF/caching) → **App Service or Container Apps** (2+ instances, slots) → **Service Bus** for async work → **Functions** queue consumers → **Azure SQL/Cosmos** data tier with zone redundancy → **Redis** for hot reads → **Key Vault** secrets → **ACR** images → **App Insights/Log Analytics** observability → **Bicep** deploy from CI/CD with OIDC. Each layer answers a design question the whole track drilled: compute choice, private networking, messaging semantics, monitoring, identity, DR.',
+              },
+              {
+                type: 'diagram',
+                id: 'clicktree',
+                title: 'A production SaaS architecture',
+                props: {
+                  root: {
+                    name: '🌐 Front Door (WAF, edge cache)',
+                    note: 'Global entry, TLS termination, WAF, edge-cached assets. One URL across regions; per-region App Gateways when regional WAF/path routing is needed.',
+                    children: [
+                      { name: 'App Service / Container Apps (2+ inst, slots)', note: 'API tier. Slots for zero-downtime deploy; autoscale rules on HTTP queue; managed identity for all downstream auth.' },
+                      { name: 'Service Bus (topic/queues, sessions)', note: 'Command/event backbone. Idempotent consumers, DLQ monitored by alert, sessions for per-key ordering.' },
+                      { name: 'Functions (queue/blob triggers)', note: 'Async workers. Scale controller reacts to backlog; Durable Functions for multi-step workflows.' },
+                      { name: 'Data tier',
+                        note: 'Azure SQL/Cosmos with zone redundancy; Redis for hot reads; Storage (blob) for files.',
+                        children: [
+                          { name: 'Azure SQL / Cosmos', note: 'Partition key/index design per access pattern; Entra-only auth; private endpoints.' },
+                          { name: 'Redis (Premium)', note: 'Cache-aside with jittered TTL, single-flight locking, volatile-* eviction.' },
+                          { name: 'Key Vault + ACR', note: 'Secrets (RBAC, soft delete) and container images with MI-based pull.' },
+                        ] },
+                      { name: 'Observability & Ops', note: 'App Insights traces + Log Analytics; metric alerts on 5xx/latency/DLQ; Bicep what-if gate; OIDC CI/CD.' },
+                    ],
+                  },
+                },
+              },
+              {
+                type: 'callout',
+                tone: 'why',
+                text: 'The value is not drawing boxes — it is being able to answer "why" for each: why slots (zero-downtime), why service bus (async decoupling + DLQ), why Redis (DB offload), why managed identity (no secrets), why Cosmos maybe (partition/scale-out need). An interviewer probes the weakest "why" in your diagram.',
+              },
+              {
+                type: 'table',
+                headers: ['Cost lever', 'What it does', 'Typical saving'],
+                rows: [
+                  ['Reservations / Savings Plans', 'Commit to 1-3yr on steady compute', 'Up to ~60% on eligible VMs/App Plans'],
+                  ['Right-sizing via Azure Advisor', 'Shrink oversized SKUs', '20–50% on over-provisioned tiers'],
+                  ['Scale-to-zero for spiky work', 'Functions / Container Apps idle=free', 'Eliminates idle-hours cost'],
+                  ['Spot for interruptible jobs', 'Deep discount, evictable nodes/pools', 'Up to ~90% on batch/AI workloads'],
+                  ['Autoscale with cool-downs', 'No idle capacity during valleys', 'Matches spend to demand'],
+                  ['Storage tiering + lifecycle', 'Archive rarely-read data', 'Hot→Archive saves most of per-GB'],
+                  ['Sampling + Log routing', 'Cap App Insights/Log Analytics ingest', 'Prevents runaway monitoring cost'],
+                ],
+              },
+            ],
+          },
+          {
+            id: 'realworld',
+            title: 'Real-world usage',
+            blocks: [
+              {
+                type: 'p',
+                text: 'Cost ownership in practice: monthly Azure Cost Management report per tag, cost alerts at thresholds, a monthly right-sizing review, and cost-aware design reviews for new features (e.g. "does this need a dedicated App Gateway or does Front Door cover it?"). The best engineers can explain the bill and defend each line item when finance asks.',
+              },
+              {
+                type: 'callout',
+                tone: 'compare',
+                title: 'AWS mapping',
+                text: 'Every service here has an AWS twin described across modules; the pattern itself (global LB → regional app tier → async messaging → managed data → secrets → observability → IaC/CI) is cloud-agnostic — which is exactly why it is a strong interview answer.',
+              },
+              {
+                type: 'diagram',
+                id: 'picker',
+                title: 'Architecture sanity picks',
+                props: {
+                  title: 'What would you change?',
+                  options: ['Add Front Door', 'Add Redis', 'Add Service Bus', 'Swap to Cosmos DB'],
+                  scenarios: [
+                    { scenario: 'Your single-region API is getting global users with 400ms+ latency in Asia; no regional failover need yet.', correct: 0, explanation: 'Front Door: global edge presence, TLS/WAF/cache at edge and future failover capability — cheapest first step before multi-region compute.', wrong: { 2: 'Service Bus decouples work but does not bring users closer.', 1: 'Redis speeds data retrieval inside the region; does nothing for global routing latency.', 3: 'Cosmos is a data-tier choice, not a network latency fix for global users.' } },
+                    { scenario: 'Dashboard endpoint hits SQL 40 times per user session for the same rarely-changing data; DB CPU is spiking.', correct: 1, explanation: 'Redis cache-aside collapses repeated reads — the textbook DB-offload fix, cheaper than scaling SQL and lower latency than a second read replica.', wrong: { 0: 'Front Door edge caching helps for static/cacheable responses, not for authenticated dynamic dashboards (and can leak personalised data).', 2: 'Service Bus is for async work; this is a read-latency problem.', 3: 'Cosmos redesign is a larger change; caching solves it with far less risk.' } },
+                    { scenario: 'A slow external invoice API (3s occasionally timing out) makes your request handlers hang and timeout to users.', correct: 2, explanation: 'Move the slow external work behind Service Bus: API enqueues, a Function/worker processes, user gets an immediate 202. Standard async decoupling for unreliable downstreams.', wrong: { 0: 'Front Door does not fix a downstream dependency.', 1: 'Caching does not help if the call result changes and is inherently slow.', 3: 'Cosmos is not the tool for a slow external call; the problem is decoupling, not storage.' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Decouple = messaging between request path and slow work.',
+                  'Async response = 202 Accepted + later callback/webhook, not synchronised response.',
+                  'Data-tier offload = caching hot reads (Redis/CDN) to save DB capacity.',
+                  'Cost attribution = tags, Cost Management groups reporting per workload.',
+                  'Design review = pre-build cost/complexity check on a new service choice.',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'One production pattern covers most SaaS: Front Door → app tier → messaging → data → cache → identity → observability.',
+          'Be able to justify each box with a "why" an interviewer can probe.',
+          'Cost levers: reservations, right-sizing, scale-to-zero, spot, storage tiering, sampling.',
+          'Async decoupling (queue + 202) is the standard fix for slow/unreliable downstream calls.',
+          'Caching vs messaging are different fixes — recognise which problem you actually have.',
+        ],
+        terminology: [
+          { term: 'Async response', def: 'Return 202 + queue the work; client polls or receives a callback' },
+          { term: 'Right-sizing', def: 'Adjusting SKU/capacity to actual utilisation' },
+          { term: 'Reservations', def: 'Commit pricing on predictable workloads' },
+          { term: 'Spot', def: 'Deep-discount, evictable compute for interruptible work' },
+          { term: 'Cost Management', def: 'Azure cost tracking, budgets, and reporting' },
+        ],
+        mentalModel:
+          'Recipe with reasons: every ingredient earns its place by an explicit design question.',
+        thirtySecondAnswer:
+          'My reference architecture: Front Door for global TLS/WAF/caching, an app tier on App Service or Container Apps with slots and autoscale, Service Bus topics/queues for async work consumed by Functions, data in Azure SQL or Cosmos with zone redundancy, Redis cache-aside in front of hot reads, Key Vault with managed identity for every secret, App Insights for distributed tracing, all deployed by Bicep from OIDC-authenticated CI/CD. Every box earns its place with a specific why — and when someone probes, I can show the trade-off that chose it and the cost lever that makes it affordable.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'Walk me through your reference production architecture for a .NET SaaS API, and defend each choice.',
+            answer: 'Front Door (global TLS/WAF) → App Service/Container Apps (slots, autoscale) with managed identity → Service Bus for async work with idempotent consumers and DLQ alerting → Functions as workers → Azure SQL/Cosmos with zone redundancy and private endpoints → Redis for hot reads (cache-aside, jittered TTL) → Key Vault for secrets (RBAC) → App Insights traces + metric alerts → Bicep + OIDC CI/CD. Each choice answers a specific failure/scale/security need, not fashion.',
+            explanation: 'The integrative design question.',
+            testing: 'Whether the whole track coheres in one answer.',
+            commonWrong: 'Listing services without the reasons; missing the identity or observability layer.',
+          },
+          {
+            kind: 'concept',
+            question: 'Where do you choose between doing work synchronously versus via a queue?',
+            answer: 'Synchronous when the user must have the result (or it is fast and reliable). Queue when: the work is slow (> ~2–3s), the downstream is unreliable, throughput spikes, or the work can be deferred/retried. Always give an async response contract (202 + status endpoint or callback) and idempotent consumer. The design smell is a request handler whose latency is set by an external API.',
+            explanation: 'Design judgement.',
+            testing: 'Sync-vs-async boundary.',
+            commonWrong: 'Queuing trivial fast work, or keeping slow calls on the request path.',
+          },
+          {
+            kind: 'concept',
+            question: 'How would you reduce this architecture\'s monthly bill by 30% without hurting SLOs?',
+            answer: 'Right-size per Advisor (SKUs and instance counts), merge under-utilised App Service plans, reservations/savings plans on the steady baseline, spot pools for batch/ML, scale-to-zero for spiky Functions/Container Apps, storage lifecycle to Cool/Archive for old data, sampling and per-category routing in App Insights/Log Analytics, and Front Door cache rules to cut origin egress. Validate per lever with cost data and no SLO regression.',
+            explanation: 'Cost-engineering fluency.',
+            testing: 'Whether levers are grounded in billing mechanics.',
+            commonWrong: 'Only mentioning reservations.',
+          },
+          {
+            kind: 'scenario',
+            question: 'You inherit this exact architecture and p99 latency is 2.5s. Where do you look first?',
+            answer: 'Start from App Insights traces: identify the dominating span (SQL? Redis miss? External HTTP? Queue wait?). If SQL: check queries plans, indexes, connection pool. If Redis misses: cache key design, TTL, eviction policy. If external: move behind queue with async response. If the app tier is CPU-saturated: autoscale rules may be too conservative. Traces localize precisely — no guessing across the stack.',
+            explanation: 'Latency debugging in one architecture.',
+            testing: 'Systematic diagnosis.',
+            commonWrong: 'Adding capacity without finding the dominant span.',
+          },
+          {
+            kind: 'scenario',
+            question: 'Product asks for a file upload with image processing, but the external image service is 3s and sometimes times out. Design the flow.',
+            answer: 'Blob upload (direct from client, ideally via SAS short-lived) → Event Grid on blob created → Function that reads the image from blob and calls the image service with retries and a DLQ for repeated failures; API returns 202 with a status endpoint the client can poll, or SignalR/webhook when done. Result saved back to blob with a known naming scheme or metadata. No HTTP handler waits on the external service.',
+            explanation: 'Realistic async flow.',
+            testing: 'Whether they can assemble the pattern.',
+            commonWrong: 'Synchronous upload handler that blocks on the external image call.',
+          },
+          {
+            kind: 'followup',
+            question: 'If I told you the customer must be able to self-host this exact architecture on-prem, what changes?',
+            answer: 'Azure-managed services (Front Door, Cosmos, Functions, Key Vault) do not travel. Redesign toward portable primitives: containers, Kubernetes (AKS on-prem equivalent), Postgres/SQL Server, RabbitMQ/Service Bus on-prem equivalent, HashiCorp Vault, self-hosted observability stack. The honest answer: you would pick a containerised subset of the architecture that is cloud-agnostic, plus a documented delta for cloud-only services.',
+            explanation: 'Portability realism.',
+            testing: 'Whether they know which choices are cloud-lock-in.',
+            commonWrong: 'Claiming Bicep makes everything portable, or hand-waving managed-service replacement.',
+          },
+        ],
+        sources: [
+          { label: 'Azure Architecture Center', url: 'https://learn.microsoft.com/en-us/azure/architecture/browse/' },
+          { label: 'Well-Architected Framework', url: 'https://learn.microsoft.com/en-us/azure/well-architected/' },
+          { label: 'Cost Management best practices', url: 'https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/cost-mgt-best-practices' },
+        ],
+      },
+    ],
+  },
 ]
-@@APPEND@@

@@ -173,15 +173,15 @@ function QuestionView({
     )
   }
   if (q.type === 'order') {
-    const placed = value as string[]
+    const placed = value as unknown as string[]
     return (
       <>
         <p className="mb-3 text-sm font-medium leading-relaxed">{q.question}</p>
-        <StackOrder pool={q.items} value={placed} revealed={revealed} onChange={(v) => onChange(v)} />
+        <StackOrder pool={q.items} value={placed} revealed={revealed} onChange={(v) => onChange(v as unknown as number[] | string)} />
         {revealed && (
           <FeedbackBlock
             q={q}
-            correct={arraysEqual(placed.map((s) => q.items.indexOf(s)), q.correct)}
+            correct={arraysEqual((value as unknown as string[]).map((s) => q.items.indexOf(s)), q.correct)}
             extra={{ order: q.correct.map((ci) => q.items[ci]).join(' → ') }}
           />
         )}
@@ -354,8 +354,10 @@ function Results({
         Score: {right}/{deck.length} ({pct}%){' '}
         {pct >= 70 ? '— solid' : pct >= 40 ? '— review the weak questions' : '— revisit the lesson before retaking'}
       </div>
-      {!completed.length && (
-        <div className="mt-1 text-xs" style={{ color: 'var(--text-3)' }}>You skipped some questions — submit each one for it to count.</div>
+      {answeredCount < deck.length && (
+        <div className="mt-1 text-xs" style={{ color: 'var(--text-3)' }}>
+          You answered {answeredCount} of {deck.length} — unanswered questions count as skipped.
+        </div>
       )}
 
       <div className="mt-3 space-y-1 text-xs" style={{ color: 'var(--text-3)' }}>
@@ -407,7 +409,7 @@ function isCorrect(q: QuizQuestion, v: number[] | string | undefined): boolean {
     case 'multi':
       return arraysEqual(normalize(v as number[]), normalize(q.correct))
     case 'order':
-      return arraysEqual((v as string[]).map((s) => q.items.indexOf(s)), q.correct)
+      return arraysEqual((v as unknown as string[]).map((s) => q.items.indexOf(s)), q.correct)
     case 'short':
       return q.keyPoints.filter((kp) => fuzzyHit(v as string, kp)).length / q.keyPoints.length >= 0.6
   }

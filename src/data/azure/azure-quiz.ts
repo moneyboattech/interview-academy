@@ -568,7 +568,7 @@ export const azureQuiz: QuizQuestion[] = [
     question: 'Which of these are correct steps in hardening a containerised app that sits behind an Application Gateway with WAF in a spoke VNet?',
     options: [
       'Use private endpoints for Cosmos, Storage, and Key Vault; disable their public network access',
-      'Set Application Gateway backend pool to the pods\' private IPs; keep App Gateway in the hub',
+      'Set Application Gateway backend pool to the pods\'\' private IPs; keep App Gateway in the hub',
       'Add a jump VM to manage the pods directly inside the spoke to avoid public IPs',
       'Enable WAF in prevention mode and tune false positives via custom rules',
     ],
@@ -598,7 +598,7 @@ export const azureQuiz: QuizQuestion[] = [
       'Fan-out to many subscribers = Event Grid multi-subscriber topic pattern',
     ],
     sampleAnswer:
-      'Service Bus is an enterprise broker: queues and topics, dead-letter, transactions, FIFO sessions — for point-to-point business messages. Event Hubs is a big data streaming platform: partitioned log, consumer groups, Kafka protocol compatible — for high-throughput telemetry. Event Grid is a routing/pub-sub event bus for discrete lifecycle events pushed over webhooks. For "file uploaded", I would use Event Grid because Blob Storage emits a built-in event on blob creation, and Event Grid's multi-subscriber topic fans it out to all 12 webhooks near-real-time without any of them polling.',
+      'Service Bus is an enterprise broker: queues and topics, dead-letter, transactions, FIFO sessions — for point-to-point business messages. Event Hubs is a big data streaming platform: partitioned log, consumer groups, Kafka protocol compatible — for high-throughput telemetry. Event Grid is a routing/pub-sub event bus for discrete lifecycle events pushed over webhooks. For "file uploaded", I would use Event Grid because Blob Storage emits a built-in event on blob creation, and Event Grid\'s multi-subscriber topic fans it out to all 12 webhooks near-real-time without any of them polling.',
     why: 'Candidates routinely name-drop the three Azure event services interchangeably; the correct differentiation is broker vs stream vs router, and Event Grid is the right answer for the fan-out.',
     whyNot: [
       '"Use Service Bus topic — it fans out too" — Service Bus topics fan out, but only to subscribers that poll; built-in storage events and serverless webhooks make Event Grid the right pattern',

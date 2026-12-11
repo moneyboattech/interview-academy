@@ -43,7 +43,9 @@ export function SteppedFlow({
         })
       }, autoplayMs)
     }
-    return () => timer.current && window.clearInterval(timer.current)
+    return () => {
+      if (timer.current) window.clearInterval(timer.current)
+    }
   }, [playing, autoplayMs, steps.length])
 
   const stage = steps[i]

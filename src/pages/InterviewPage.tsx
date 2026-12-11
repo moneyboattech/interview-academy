@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { tracks, trackLessons } from '@/data'
+import { Link } from '@/lib/router'
 import { useProgress, progress } from '@/lib/storage'
 import type { LessonInterviewQ, Track } from '@/types'
 
@@ -8,7 +9,6 @@ type DeckItem = { topic: string; question: LessonInterviewQ }
 const RUBRIC = ['Correctness', 'Completeness', 'Technical depth', 'Clarity'] as const
 
 export function InterviewPage() {
-  const p = useProgress()
   const [trackId, setTrackId] = useState<Track['id']>('azure')
   const [running, setRunning] = useState(false)
 
@@ -97,7 +97,7 @@ function Session({ trackId, onExit }: { trackId: Track['id']; onExit: () => void
             )
           })}
         </div>
-        <h2 className="mb-2 text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>Weak topics (avg < 3.5)</h2>
+        <h2 className="mb-2 text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>{'Weak topics (avg < 3.5)'}</h2>
         <div className="mb-6 flex flex-wrap gap-2">
           {report.weak.length ? (
             report.weak.map(([topic]) => (

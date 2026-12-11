@@ -1,6 +1,5 @@
 import { Link } from '@/lib/router'
 import { tracks, trackLessons, questionsFor } from '@/data'
-import type { Track } from '@/types'
 import { useProgress, resetProgress } from '@/lib/storage'
 import { trackColor } from '@/components/layout/Shell'
 

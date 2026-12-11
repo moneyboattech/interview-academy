@@ -2440,7 +2440,7 @@ with DAG(
                   scenarios: [
                     { scenario: 'Streaming ingest with possible Kafka duplicates; rows have an event_id.', correct: 0, explanation: 'MERGE/upsert keyed on event_id absorbs duplicates — the classic at-least-once + idempotent-sink pattern.', wrong: { 1: 'Blind append duplicates every retry.', 2: 'Truncate+insert on a Delta/Parquet lake table is not atomic without an ACID format and nukes history.', 3: 'Partition overwrite is for batch windows where the whole partition is recomputed; not the pattern for streaming event dedupe.' } },
                     { scenario: 'Nightly silver table: each partition is fully recomputed from bronze.', correct: 3, explanation: 'Delta/Iceberg partition overwrite via replaceWhere is atomic and retry-safe — the re-run commits an equivalent snapshot.', wrong: { 0: 'A MERGE per row on a fully-recomputed table is unnecessary machinery.', 2: 'Truncate+insert leaves a window where the table is empty and is not atomic.' } },
-                    { scenario: 'One bad record with a corrupted JSON field keeps failing the whole batch.', correct: 2, explanation: 'Quarantine mode: persist the bad record (error + raw payload), alert the owner, let the rest of the batch commit — retries must not be held hostage by one poison row.', wrong: { 1: 'Re-running will fail again on the same record — retry loops are not the fix for poison data.', 1: 'Truncating to force a clean run loses the good records.', 3: 'Partition overwrite does not help if the same record fails every attempt in that partition.' } },
+                    { scenario: 'One bad record with a corrupted JSON field keeps failing the whole batch.', correct: 2, explanation: 'Quarantine mode: persist the bad record (error + raw payload), alert the owner, let the rest of the batch commit — retries must not be held hostage by one poison row.', wrong: { 1: 'Re-running will fail again on the same record — retry loops are not the fix for poison data.', 0: 'Truncating to force a clean run loses the good records.', 3: 'Partition overwrite does not help if the same record fails every attempt in that partition.' } },
                   ],
                 },
               },
@@ -5212,8 +5212,9 @@ spark.conf.set("spark.sql.adaptive.advisoryPartitionSizeInBytes", "512MB")`,
   {
     id: 'data-m7',
     title: 'Data Warehousing',
-    blurb: 'Snowflake vs BigQuery vs Redshift vs Synapse at the architectural level — compute/storage separation, concurrency model, and query optimisation.',
+    blurb: 'Snowflake vs BigQuery vs Redshift vs Synapse at the architectural level — compute/storage separation, concurrency model, materialised views and query optimisation.',
     lessons: [
+
       {
         id: 'data-warehouse-arch',
         title: 'MPP Warehouses: Snowflake, BigQuery, Redshift, Synapse',
@@ -5400,13 +5401,405 @@ spark.conf.set("spark.sql.adaptive.advisoryPartitionSizeInBytes", "512MB")`,
           { label: 'Synapse dedicated SQL pools', url: 'https://learn.microsoft.com/en-us/azure/synapse-analytics/sql-data-warehouse/sql-data-warehouse-overview-what-is' },
         ],
       },
+      {
+        id: 'data-mv-optimisation',
+        title: 'Materialised Views & Query Optimisation',
+        priority: 'good',
+        minutes: 12,
+        summary:
+          'Most warehouse performance problems are precomputation and pruning problems: materialised views remove repeated aggregation work, and partitioning/clustering/statistics let the engine skip data. Measure with the query profile, never guess.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'A materialised view is a pre-cooked batch of lasagna in the freezer: expensive to make once, instant to serve fifty times. Regular view = the recipe. Query profile = seeing where the kitchen actually spends time rather than guessing.',
+              },
+              {
+                type: 'table',
+                headers: ['Lever', 'What it does', 'Cost', 'When it pays'],
+                rows: [
+                  ['Materialised view', 'Stores a query result, incrementally maintainable', 'Storage + refresh compute', 'Hot aggregate, queried often, changes rarely'],
+                  ['Clustering / sort keys', 'Orders rows so pruning is effective', 'Re-clustering compute', 'Multi-column or range filters dominate'],
+                  ['Partitioning', 'Directory-level pruning', 'Write-time layout', 'Date/region filters dominate'],
+                  ['Result cache', 'Returns identical query results instantly', 'Memory, 24h TTL (Snowflake)', 'Repeated dashboards hitting the same query'],
+                  ['Query rewrite to MV', 'Engine uses MV to rewrite matching queries', 'Automatic (BigQuery/Snowflake)', 'BI patterns the MV covers'],
+                ],
+              },
+              {
+                type: 'code',
+                lang: 'sql',
+                caption: 'Snowflake: materialised view + clustering for a hot dashboard',
+                code: `-- Hot aggregate: revenue by date and region, queried 500x/day
+CREATE MATERIALIZED VIEW mv_revenue_daily
+  AS SELECT
+       DATE_TRUNC('day', f.order_ts) AS order_day,
+       c.region,
+       SUM(f.revenue)     AS revenue,
+       COUNT(DISTINCT f.customer_key) AS customers
+     FROM fact_sales f
+     JOIN dim_customer c ON c.customer_key = f.customer_key
+     GROUP BY 1, 2;
+
+-- Engine rewrites queries against fact_sales+dim_customer to use the MV.
+-- Keep the base table clustered so MV refresh scans are also pruned:
+ALTER TABLE fact_sales CLUSTER BY (DATE_TRUNC('day', order_ts), region);`,
+              },
+              {
+                type: 'diagram',
+                id: 'steppedflow',
+                props: {
+                  steps: [
+                    { node: 'Dashboard fires', packet: 'SELECT ... GROUP BY', narration: 'Same shape every time', detail: 'The aggregate is stable across refreshes — the classic MV candidate signature.' },
+                    { node: 'Optimiser rewrite', packet: 'matches MV', narration: 'Query rewritten to hit the MV', detail: 'Snowflake and BigQuery auto-rewrite to a matching MV; the dashboard code never changes.' },
+                    { node: 'MV refresh', packet: 'delta rows', narration: 'Incremental upkeep', detail: 'Refresh is incremental in Snowflake (on change) and scheduled/incremental in BigQuery (MAX_STALENESS). Expensive refreshes on volatile tables are the classic MV anti-pattern.' },
+                    { node: 'Profile check', packet: 'bytes read', narration: 'Verify with the query profile', detail: 'A dashboard that got fast but scans the whole base table for the refresh is a cost transfer, not a win — measure total, not just the query.' },
+                  ],
+                },
+              },
+              {
+                type: 'callout',
+                tone: 'why',
+                text: 'The query profile is the ground truth: Snowflake Query Profile, BigQuery Execution Details, Redshift/Synapse query plans. Read it before tuning — most wrong answers in interviews come from tuning the wrong node. The profile tells you whether time went to scanning, joining, shuffling, or spill.',
+              },
+            ],
+          },
+          {
+            id: 'internals',
+            title: 'Reading a query profile like a DE',
+            blocks: [
+              {
+                type: 'steps',
+                title: 'Tuning from the profile, in order',
+                steps: [
+                  { title: 'Bytes scanned vs table size', detail: 'If a dashboard query scans the whole 1TB table, you have a pruning problem: partition/cluster before anything else.' },
+                  { title: 'Join strategy', detail: 'A big-table join on a dim that is not pruning well — check if the small side got broadcast/hash-distributed or caused a shuffle. Co-locate or broadcast.' },
+                  { title: 'Spill / disk usage', detail: 'Snowflake shows spill to remote storage — a sign the warehouse size is too small for the query, or an unbounded window/ORDER BY per row. Fix the query shape before the warehouse size.' },
+                  { title: 'Aggregation volume', detail: 'A COUNT(DISTINCT) over 500M rows costs more than you think; precompute at gold-table layer or use HyperLogLog approximations where the business allows.' },
+                  { title: 'Then repeat offenders', detail: 'The top-10 cost-queries list in a warehouse tells you which MVs to create — drive it from measured cost, not from the loudest stakeholder.' },
+                ],
+              },
+              {
+                type: 'diagram',
+                id: 'picker',
+                props: {
+                  title: 'Pick the optimisation',
+                  options: ['Materialised view', 'Clustering / partitioning', 'Bigger warehouse', 'Result cache'],
+                  scenarios: [
+                    { scenario: 'The same 8 dashboards run revenue-by-region hourly against a 1TB fact; query scans 1TB every time.', correct: 0, explanation: 'A hot, stable aggregate reused hundreds of times is the text-book MV case — the 8-hour refresh cost buys 500 cheaper queries a day.', wrong: { 2: 'A bigger warehouse scans faster but still scans 1TB — you pay proportionally more with a linear speedup.', 1: 'Clustering helps but still scans a full month for a "revenue by region" that has been computed 500x.', 3: 'Result cache only serves the exact same query text repeatedly — dashboards vary by filter, so hit rate collapses.' } },
+                    { scenario: 'A range query on 12 months of data scans all 10 years; filters are almost always on one date column.', correct: 1, explanation: 'Pruning problem, not a precomputation one: partition/cluster on the date so the engine skips 90% of data on every query — cheaper than any MV refresh regime.', wrong: { 0: 'You would need one MV per filter pattern — unbounded refresh cost for a problem clustering solves once.', 2: 'Bigger warehouse speeds the scan and increases the bill proportionally.', 3: 'Only helps repeated identical queries; the scan cost remains.' } },
+                    { scenario: 'A single analyst query on 50M rows takes 40 seconds; every other workload is fine.', correct: 3, explanation: 'One-off heavy queries are a sizing/concurrency question, not a modelling problem — on Snowflake, temporarily upsize the warehouse for that query (per-second billing means a big-but-brief run is cheap).', wrong: { 1: 'Clustering 50M rows for one query is a rebuild you will never amortise.', 0: 'One ad-hoc query does not justify maintaining an MV.', 2: 'Wrong lever for a single query pattern.' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Materialised view: stored query result, engine-rewritable.',
+                  'MAX_STALENESS / refresh mode (BigQuery): staleness tolerance per MV.',
+                  'Query profile: the per-node breakdown of scan, join, shuffle, spill costs.',
+                  'Spill: query running out of memory and writing to local/remote disk (a slow path).',
+                  'HyperLogLog: cardinality approximation for cheap distinct counts.',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'MVs pay when a stable hot aggregate is queried far more often than it changes.',
+          'Pruning (partitioning/clustering) is the first lever; measure bytes scanned before anything else.',
+          'Read the query profile: it shows scan, join, shuffle, spill — tune the dominant node, not the loudest symptom.',
+          'Result cache only serves exact repeated query text; dashboards with varying filters rarely benefit.',
+          'Bigger warehouses are a per-second cost knob for ad-hoc heavy queries, not a design for hot workloads.',
+        ],
+        terminology: [
+          { term: 'Query profile', def: 'Per-node cost breakdown of a warehouse query' },
+          { term: 'MAX_STALENESS', def: 'BigQuery materialised-view staleness tolerance' },
+          { term: 'Spill', def: 'Engine writing intermediate data to disk under memory pressure' },
+          { term: 'Rewrite', def: 'Optimiser rerouting a query to a matching materialised view' },
+          { term: 'Result cache', def: 'Engine-level cache of identical prior query results' },
+        ],
+        mentalModel: 'Pre-cooked lasagna (MVs) vs a sharper knife (clustering) — choose by whether the demand repeats or the scan is the problem.',
+        thirtySecondAnswer:
+          'Warehouse optimisation follows a cost ladder, driven by the query profile: first prune (partition on date ranges, cluster on hot columns, verified by bytes scanned), then precompute hot aggregates into materialised views with a refresh SLA, then adjust warehouse sizing or workload queues for concurrency. MVs pay when a stable aggregate is queried far more often than it changes and the optimiser can rewrite to it automatically; they are waste on volatile sources or full-table aggregates. I read the query profile first — bytes scanned, join strategy, spill — and never tune by intuition; and I measure total cost including refresh, not just the dashboard query.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'When does a materialised view pay for itself, precisely?',
+            answer: 'When the cost of maintaining it (storage + incremental refresh compute) is smaller than the cost of the scans it eliminates, over a reasonable period. Concretely: a hot aggregate queried hundreds of times daily against a large table, changing slowly, with a shape the optimiser can rewrite to. It fails when the source changes as fast as it is read, when the MV covers most of the table (little aggregation win), or when refresh triggers full recompute.',
+            explanation: 'Precision on the cost equation.',
+            testing: 'Do they reason about maintenance cost, not just speed.',
+            commonWrong: 'Saying "MVs always make queries faster".',
+          },
+          {
+            kind: 'concept',
+            question: 'Why does Snowflake not offer B-tree indexes, and how is the same effect achieved?',
+            answer: 'Columnar micro-partitions with automatic zone-map statistics give pruning from metadata, which covers the analytical scan patterns indexes would help with; a user-maintained B-tree would slow bulk MPP loads and be rarely used. Clustering keys replace index-like tuning by re-shaping micro-partitions around hot columns, and materialised views cover aggregate access patterns.',
+            explanation: 'Design rationale, not just absence.',
+            testing: 'Do they get the architectural reason.',
+            commonWrong: 'Calling it a missing feature or a "modern" quirk.',
+          },
+          {
+            kind: 'concept',
+            question: 'A query shows heavy spill to remote storage. What is happening and what are the real fixes?',
+            answer: 'The query cannot hold its intermediate state in the warehouse memory, so it spills to local/remote disk — a large latency and cost penalty. Real fixes in order: reshape the query (unbounded ORDER BY per row, huge COUNT(DISTINCT), cartesian joins are the usual causes), increase parallelism via more partitions/reduce per-partition volume, and only then resize the warehouse. Spill is a symptom, not a capacity quota to fill.',
+            explanation: 'Symptom-to-cause reasoning.',
+            testing: 'Do they fix shape or reflexively size up.',
+            commonWrong: 'Going straight to a bigger warehouse.',
+          },
+          {
+            kind: 'scenario',
+            question: 'A dashboard is "fast" but the warehouse bill doubled after you added the MV. What went wrong and the fix?',
+            answer: 'The MV is probably refreshing far more often than needed, on a volatile base, or the dashboard query does not match the MV (so full refreshes do real work while reads still scan the base). Fix: reduce refresh frequency or use a staleness-tolerant MV (MAX_STALENESS), verify the optimiser is rewriting to it (check the plan/explain), and narrow the MV to a true hot subset.',
+            explanation: 'Cost-transfer diagnosis.',
+            testing: 'Do they measure total MV cost, not query latency.',
+            commonWrong: 'Deleting the MV without diagnosing the refresh pattern.',
+          },
+          {
+            kind: 'scenario',
+            question: 'BI queries and nightly ETL fight for resources on Synapse/Snowflake. Options at each engine?',
+            answer: 'Snowflake: isolate the workloads in separate virtual warehouses (small/long-running for ETL, small/bursty for BI) — the concurrency problem is solved by parallel warehouses, and auto-suspend controls cost. Synapse: workload management/queues with memory and concurrency cap classes on the dedicated pool, or separate pools. Redshift: WLM queues + concurrency scaling. The pattern is the same: isolate, cap, and monitor per-workload cost.',
+            explanation: 'Cross-engine concurrency knowledge.',
+            testing: 'Do they know each engines\' mechanism.',
+            commonWrong: 'Describing generic WLM only, or not knowing Snowflake\'s warehouse model.',
+          },
+          {
+            kind: 'followup',
+            question: 'Why can COUNT(DISTINCT) on 500M rows be so expensive, and what do you do?',
+            answer: 'It requires an exact dedupe: shuffle/hash every distinct value across the cluster. On Snowflake it is a multi-shuffle aggregate; on BigQuery an exact distinct count is a full pass. Fixes in preference order: precompute at the gold layer (a dbt model), use engine-native approximations (APPROX_COUNT_DISTINCT / HLL) when the business allows the accuracy contract, or build a bitmap/HLL aggregate table updated incrementally.',
+            explanation: 'Concrete cost-engineering on a common pattern.',
+            testing: 'Realistic tuning with an accuracy trade-off.',
+          commonWrong: 'Treating approximation as "wrong" without checking the business-tolerance contract.',
+          },
+        ],
+        sources: [
+          { label: 'Snowflake materialized views', url: 'https://docs.snowflake.com/en/user-guide/views-materialized' },
+          { label: 'BigQuery materialized views', url: 'https://cloud.google.com/bigquery/docs/materialized-views-intro' },
+          { label: 'Redshift materialized views', url: 'https://docs.aws.amazon.com/redshift/latest/dg/materialized-view-overview.html' },
+        ],
+      },
+      {
+        id: 'data-warehouse-cost-ops',
+        title: 'Concurrency, Workload Isolation & Cost Control',
+        priority: 'good',
+        minutes: 12,
+        summary:
+          'Modern warehouses separate compute so workloads don’t queue behind each other — the operational skill is sizing, isolating, autosuspending, and measuring cost per workload.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'Compute isolation is giving each team their own set of kitchen stoves (Snowflake virtual warehouse) instead of everyone queuing for the one oven (Redshift/Synapse sized cluster). Autosuspend is switching off the stove when nobody cooks.',
+              },
+              {
+                type: 'callout',
+                tone: 'compare',
+                title: 'Isolation mechanisms per engine',
+                text: 'Snowflake: independent virtual warehouses per workload/team, per-second billing, auto-suspend/resume. BigQuery: slot reservations split into assignments per project/folder, or on-demand with per-query cost caps. Redshift: WLM queues with memory/concurrency slices, plus Concurrency Scaling clusters on demand; RA3 for managed storage. Synapse: workload management with resource classes on dedicated SQL pools.',
+              },
+              {
+                type: 'diagram',
+                id: 'clicktree',
+                props: {
+                  root: {
+                    name: '💰 Cost-control tree',
+                    note: 'Every modern warehouse cost question resolves into storage vs compute vs retention.',
+                    children: [
+                      { name: 'Storage cost', note: 'Compressed columnar at object-store prices; mostly flat. Driven by retention of historical snapshots (time travel) and cold partitions.',
+                        children: [
+                          { name: 'Time-travel retention', note: 'Snowflake: DATA_RETENTION_TIME_IN_DAYS; Delta/Iceberg: snapshot expiry + VACUUM. Tuning this is the single biggest cheap storage win.' },
+                          { name: 'Cold tiering', note: 'External tables over object storage for rarely-queried history, or archive classes for snapshots.' },
+                        ] },
+                      { name: 'Compute cost', note: 'The dominant warehouse bill, and the one you can control.',
+                        children: [
+                          { name: 'Sizing & autosuspend', note: 'Autosuspend at 60s, autoscale where available. Per-second billing means an idle-but-running warehouse is pure waste.' },
+                          { name: 'Workload isolation', note: 'Separate warehouses/queues per workload prevents a heavy ETL from starving dashboards — and prevents dashboards from triggering a full-clause warehouse scaling.' },
+                          { name: 'Pruning / MVs', note: 'The only lever that reduces bytes scanned rather than paying for the scan faster.' },
+                        ] },
+                      { name: 'Governance', note: 'Tagging cost by team/workload, cost-per-query dashboards, and a monthly review — without attribution, optimisation never happens.' },
+                    ],
+                  },
+                },
+              },
+              {
+                type: 'code',
+                lang: 'sql',
+                caption: 'Snowflake cost-attribution basics',
+                code: `-- Per-warehouse usage yesterday (from ACCOUNT_USAGE)
+SELECT
+  warehouse_name,
+  SUM(CREDITS_USED) AS credits
+FROM SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY
+WHERE usage_date >= CURRENT_DATE() - 2
+GROUP BY 1
+ORDER BY 2 DESC;
+
+-- Per-query cost attribution via tag + query history
+SELECT
+  q.user_name, q.warehouse_name, q.total_elapsed_time,
+  q.query_tag, q.credits_used_cloud_services
+FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY q
+WHERE q.start_time >= CURRENT_DATE() - 1
+  AND q.execution_status = 'SUCCESS'
+ORDER BY q.total_elapsed_time DESC
+LIMIT 20;`,
+              },
+              {
+                type: 'qa',
+                question: 'What is the single biggest warehouse cost lever?',
+                answer: 'Pruning plus workload sizing — i.e. scan less data, and run compute only when needed. Everything else is second order.',
+              },
+            ],
+          },
+          {
+            id: 'internals',
+            title: 'Designing and operating for cost',
+            blocks: [
+              {
+                type: 'steps',
+                title: 'A cost-control playbook',
+                steps: [
+                  { title: 'Attribute cost', detail: 'Per warehouse / per workload tags + a cost dashboard. Without attribution, no governance is possible and optimisation is guesswork.' },
+                  { title: 'Isolate workloads', detail: 'One warehouse/queue per workload class (ETL heavy, BI bursts, ad-hoc exploration). This is a stability feature as much as a cost feature.' },
+                  { title: 'Right-size + autosuspend', detail: 'Start small; measure the query profile, not the wait; autosuspend at 60s; autoscale only for concurrency, not for a single slow query.' },
+                  { title: 'Prune aggressively', detail: 'Partition/cluster hot tables so the hot queries scan less; monitor bytes scanned per query as a KPI.' },
+                  { title: 'Review retention', detail: 'Time-travel/backup/old-snapshot retention is a recurring storage bill — tune to real recovery needs, not the max value.' },
+                ],
+              },
+              {
+                type: 'diagram',
+                id: 'picker',
+                props: {
+                  title: 'Which lever?',
+                  options: ['Separate warehouses', 'Autosuspend & sizing', 'Pruning / MVs', 'Retention tuning'],
+                  scenarios: [
+                    { scenario: 'The BI virtual warehouse is running 24/7 at S, with only 3 hours of actual queries per day.', correct: 1, explanation: 'Per-second billing with autosuspend means an idle warehouse is pure waste. Enable autosuspend at 60s (and auto-resume), saving 21 idle hours per day.', wrong: { 2: 'Pruning reduces per-query cost but not the 24/7 idle billing.', 0: 'Isolation is a stability change, not a fix for idle compute.', 3: 'Storage is unrelated to idle warehouse billing.' } },
+                    { scenario: 'Analysts and the nightly ETL queue behind each other on one warehouse; both lag.', correct: 0, explanation: 'Isolate: a separate BI warehouse means the 30-minute ETL window no longer blocks ad-hoc queries — concurrency is solved by parallel warehouses, not by resizing one.', wrong: { 1: 'Autosuspend does not fix contention while workloads overlap.', 2: 'Pruning reduces per-query cost but the contention itself stays.', 3: 'Retention is storage, unrelated to compute contention.' } },
+                    { scenario: 'Storage is growing 10% per month while compute is flat; nobody knows where data is coming from.', correct: 3, explanation: 'Retention and snapshot growth: time-travel retention, old bronze copies, and never-purged bronze/silver staging drive steady growth. Audit retention and tier/archive cold partitions.', wrong: { 0: 'Isolation is a compute-structure change, not storage.', 1: 'Idle compute is unrelated to a storage growth problem.', 2: 'Pruning saves scan cost, not stored bytes.' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'realworld',
+            title: 'Real-world usage',
+            blocks: [
+              {
+                type: 'p',
+                text: 'A typical mature setup: 3–5 virtual warehouses (etl-heavy M, bi-small S, ad-hoc S, feature-pipeline M, ml-training temporarily L), all with autosuspend at 60s, per-warehouse tags for cost attribution, a monthly cost review, and a KPI on bytes scanned per hot query. The cost dashboard is a first-class deliverable, not an afterthought — without it, every warehouse bill story ends in "we don\'t know where it went".',
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Virtual warehouse / SQL pool: the compute unit you size and pay for.',
+                  'Autosuspend / auto-resume: spin down idle compute to avoid per-second waste.',
+                  'WLM / workload management: Redshift/Synapse queues for concurrency slicing.',
+                  'Concurrency scaling (Redshift): on-demand cluster bursts.',
+                  'Slot reservation (BigQuery): committed capacity vs on-demand pricing.',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'Cost has roughly two components to manage: compute (dominant) and storage/retention.',
+          'Isolation (separate warehouses/queues) is as much a stability tool as a cost tool.',
+          'Autosuspend is the single biggest cheap win on a per-second billing model.',
+          'Pruning and MVs are the only levers that reduce bytes scanned; sizing just pays faster.',
+          'Attribution (tagging cost per workload) turns warehouse optimisation from folklore into engineering.',
+        ],
+        terminology: [
+          { term: 'Virtual warehouse', def: 'Ephemeral Snowflake compute unit billed per second' },
+          { term: 'Autosuspend', def: 'Idle-time shutdown of warehouse compute' },
+          { term: 'WLM queue', def: 'Redshift/Synapse workload-management resource slice' },
+          { term: 'Slot reservation', def: 'BigQuery committed capacity' },
+          { term: 'Bytes scanned', def: 'The KPI that pruning and MVs directly reduce' },
+        ],
+        mentalModel: 'Three kitchens, each with a stove you turn off when not cooking — the bill follows the flame.',
+        thirtySecondAnswer:
+          'Cost control splits into compute and storage. Compute is the dominant bill: isolate workloads in separate warehouses/queues (Snowflake virtual warehouses, Synapse WLM, Redshift WLM + concurrency scaling), size conservatively and autosuspend aggressively (per-second billing punishes idle warehouses), and then reduce bytes scanned through partitioning, clustering and MVs — the only levers that reduce cost rather than paying faster. Storage is retention: tune time-travel and snapshot retention to real recovery needs and tier cold history. Attribution via tags and a cost dashboard is what makes all of this engineering rather than folklore.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'Why is compute isolation a stability feature and not just a cost feature?',
+            answer: 'Because one workload can exhaust or scale up the whole cluster and starve others — a heavy ETL job can make dashboards stall or trigger automatic cluster scaling you pay for. Isolation (separate warehouses/queues) bounds blast radius: each workload has its own capacity, its own autosuspend, and its own cost line, so failures and overruns are contained and diagnosable.',
+            explanation: 'The stability framing.',
+            testing: 'Do they see contention as a reliability problem.',
+            commonWrong: 'Treating isolation purely as a cost optimisation.',
+          },
+          {
+            kind: 'concept',
+            question: 'When would you choose on-demand (per-TB-scanned) vs capacity slots in BigQuery?',
+            answer: 'On-demand suits variable, exploratory workloads where per-query columnar pruning keeps scans small and concurrency is modest — you pay for what you use. Capacity slots suit predictable, high-concurrency workloads (large BI estates) where reserved capacity is cheaper than the on-demand bill and provides stable performance. Cost model follows query volume and pruning quality, not preference.',
+            explanation: 'Economic modelling.',
+            testing: 'Do they model the cost, not just know the pricing tiers.',
+            commonWrong: 'Picking one "modern" answer without tying it to workload shape.',
+          },
+          {
+            kind: 'concept',
+            question: 'How do you decide warehouse size (XS vs 6XL) for an ETL job?',
+            answer: 'Measure, don\'t guess: run the job at a size that fits memory for the largest stage, look at the query profile, and only size up when the profile shows memory/skew-driven wall-clock inefficiency (spill, per-node contention) — not when the job is just "slow". On Snowflake, an XL running for 20 minutes may cost less than an S running for 2 hours; the metric is credits, not wall-clock.',
+            explanation: 'The sizing intuition.',
+            testing: 'Do they compute cost rather than follow size folklore.',
+            commonWrong: 'Sizing up reflexively because the job is slow.',
+          },
+          {
+            kind: 'scenario',
+            question: 'The warehouse bill grew 40% after a new dashboard launch. Walk through your investigation.',
+            answer: 'Attribute first: which warehouse/workload shows the growth, and which queries (Snowflake ACCOUNT_USAGE, BigQuery Information Schema or Redshift SYS_QUERY_HISTORY). Then inspect those queries in the profile — bytes scanned, join strategy, spill. Typical culprits: a dashboard scanning full unpartitioned facts, repeated distinct counts on large text, or a dashboard trigger loop. The fix is pruning/MVs on those exact hot queries, plus a cost cap/tag going forward.',
+            explanation: 'Attribution-first debugging.',
+            testing: 'Structured investigation.',
+            commonWrong: 'Reactive decisions like downsizing the warehouse.',
+          },
+          {
+            kind: 'scenario',
+            question: 'Snowflake: BI workloads and ad-hoc analyst queries share one warehouse and keep hitting concurrency limits. Options?',
+            answer: 'Split them into separate virtual warehouses (analyst S, BI S) — concurrency is solved by parallel warehouses. Additionally: monitor concurrency per warehouse (load %), and consider multi-cluster warehouse autoscaling for bursty BI. Each warehouse autosuspends independently so idle cost stays controlled. Also review whether slow queries are the cause — a long scan on one warehouse is often actually a pruning/MV problem, not a concurrency one.',
+            explanation: 'Snowflake-specific concurrency knowledge.',
+            testing: 'Have they operated Snowflake.',
+            commonWrong: 'Only resizing the warehouse bigger, which raises cost without solving contention.',
+          },
+          {
+            kind: 'followup',
+            question: 'How do you prevent ad-hoc users from creating surprise cost spikes (the "one analyst ran a 6XL for 4 hours" story)?',
+            answer: 'Governance: separate ad-hoc warehouse with a small size and autosuspend (they use it briefly); per-user cost tags and alerting on unusual spend; a warehouse-level query timeout for exploratory work; and a documented process for requesting a larger warehouse for genuine heavy jobs. Governance plus a cost dashboard, not a ban — banning drives work into private spreadsheets.',
+            explanation: 'Governance design.',
+            testing: 'Do they think about people as well as data.',
+            commonWrong: 'Hard restrictions that push work out of governed systems.',
+          },
+        ],
+        sources: [
+          { label: 'Snowflake virtual warehouses', url: 'https://docs.snowflake.com/en/user-guide/warehouses-overview' },
+          { label: 'Redshift workload management', url: 'https://docs.aws.amazon.com/redshift/latest/dg/cm-c-wlm-queues.html' },
+          { label: 'Synapse workload management', url: 'https://learn.microsoft.com/en-us/azure/synapse-analytics/sql-data-warehouse/sql-data-warehouse-workload-management' },
+        ],
+      },
     ],
   },
   {
     id: 'data-m8',
     title: 'Orchestration (Airflow)',
-    blurb: 'DAGs, tasks, scheduling, retries, backfill, sensors vs operators, and where Airflow stops and Spark begins.',
+    blurb: 'DAGs, tasks, scheduling, retries, backfill, sensors vs operators, and Airflow 2.x machinery — Datasets, Deferrable operators, Dynamic Task Mapping.',
     lessons: [
+
       {
         id: 'data-airflow-core',
         title: 'Airflow: DAGs, Tasks & Scheduling',
@@ -5620,6 +6013,430 @@ with DAG(
         sources: [
           { label: 'Apache Airflow docs', url: 'https://airflow.apache.org/docs/apache-airflow/stable/' },
           { label: 'Airflow best practices', url: 'https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html' },
+        ],
+      },
+      {
+        id: 'data-airflow-retries',
+        title: 'Retries, Backfill & Cross-DAG Dependencies',
+        priority: 'good',
+        minutes: 12,
+        summary:
+          'Airflow’s orchestration value is the machinery around tasks: exponential retries, backfill from a schedule, cross-DAG coordination via Datasets, and dynamic task mapping for fan-out — each with its own pitfalls.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'Airflow is a project manager who: tells you where to redo work (retries, backfill), keeps a shared whiteboard of which artefacts exist (Datasets), and writes tickets for whoever actually does the cooking (workers) — never doing the cooking itself.',
+              },
+              {
+                type: 'code',
+                lang: 'yaml',
+                caption: 'Airflow retry policy in practice (default_args)',
+                code: `default_args:
+  owner: data-eng
+  retries: 3
+  retry_delay: td(seconds=300)   # first retry after 5 min
+  retry_exponential_backoff: true  # then 10m, 20m, ...
+  max_retry_delay: td(hours=2)
+  execution_timeout: td(hours=1)  # hard kill for a hung task
+with DAG(
+  dag_id="orders_silver",
+  schedule="0 6 * * *",
+  catchup=True,                  # backfill missed runs
+  max_active_runs=1,             # serialize to protect watermarks
+  default_args=default_args,
+) as dag:
+  ...`,
+              },
+              {
+                type: 'callout',
+                tone: 'why',
+                text: 'Airflow’s orchestration value is the machinery around tasks: deterministic logical dates, retries with backoff, catchup, and cross-DAG data dependencies via Datasets (Airflow 2.4+). Most real Airflow bugs are about these knobs, not about the tasks themselves.',
+              },
+              {
+                type: 'diagram',
+                id: 'steppedflow',
+                props: {
+                  steps: [
+                    { node: 'Scheduled DagRun', packet: 'logical_date', narration: 'Airflow creates a run', detail: 'One DagRun per interval since schedule; catchup=True fills missed intervals in order.' },
+                    { node: 'Task failure', packet: 'retry_delay + backoff', narration: 'Scheduler retries', detail: 'Retries happen via the scheduler, not the task process — a hung task is killed at execution_timeout and re-queued.' },
+                    { node: 'Dataset produced', packet: 'Dataset event', narration: 'Producer publishes', detail: 'A task that finishes emits a Dataset (e.g. s3://lake/silver/orders/dt=...). This is a producer-side declaration, not a file-watch.' },
+                    { node: 'Consumer DAG triggers', packet: 'schedule=[Dataset]', narration: 'Run scheduled by data', detail: 'Any DAG whose schedule includes the Dataset is triggered — data-flow over cron, the Airflow 2.4+ idiomatic pattern.' },
+                    { node: 'Downstream tasks', packet: 'consume with own args', narration: 'Normal execution', detail: 'The consumer DAG’s tasks run as normal, using their own data interval.' },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'internals',
+            title: 'Backfill, cross-DAG, fan-out',
+            blocks: [
+              {
+                type: 'steps',
+                title: 'Backfill without surprises',
+                steps: [
+                  { title: 'Set catchup from day one', detail: 'Airflow backfills by catching up missed intervals from start_date when the DAG is unpaused — set catchup=True explicitly on data-transform DAGs so the intent is visible.' },
+                  { title: 'Blast radius', detail: 'A catchup on a stale DAG can create 30+ concurrent runs. Protect stateful pipelines with max_active_runs=1, and set dagrun_timeout.' },
+                  { title: 'Use task-level idempotency', detail: 'Backfill is safe only if each task is idempotent per interval (see the Retries lesson). A non-idempotent MERGE is a backfill bug waiting to happen.' },
+                  { title: 'Backfill a historical window deliberately', detail: 'For a one-off re-run of a specific date range, use the CLI/API (e.g. airflow dags backfill -s START -e END) rather than unpausing and letting the scheduler do it ad-hoc.' },
+                ],
+              },
+              {
+                type: 'code',
+                lang: 'python',
+                caption: 'Dynamic Task Mapping (Airflow 2.3+): fan-out per partition, then rejoin',
+                code: `from airflow.decorators import task, dag
+from datetime import datetime
+
+@task
+def list_partitions() -> list[str]:
+    # e.g. discover daily partitions to process
+    return ["2024-05-10", "2024-05-11", "2024-05-12"]
+
+@task
+def process_partition(dt: str) -> dict:
+    return {"dt": dt, "rows": spark_job_rows(dt)}
+
+@task
+def publish(results: list[dict]) -> int:
+    total = sum(r["rows"] for r in results)
+    return total
+
+with dag(dag_id="spark_partition_fanout", schedule=None, start_date=datetime(2024,5,1)):
+    dts = list_partitions()
+    results = process_partition.expand(dt=dts)   # N parallel mapped tasks
+    publish(results)                             # joins after all mapped tasks`,
+              },
+              {
+                type: 'qa',
+                question: 'Datasets vs ExternalTaskSensor — when do you pick each?',
+                answer: 'Datasets: data-triggered (artefact-driven) dependencies, the modern idiomatic pattern. ExternalTaskSensor: still useful for synchronisation on time-of-day (e.g. wait until the bronze DAG\'s 5am task has succeeded), especially when the upstream has no Dataset surface or when you need to wait on a specific task rather than produce an artefact.',
+              },
+              {
+                type: 'diagram',
+                id: 'picker',
+                props: {
+                  title: 'Orchestration pattern',
+                  options: ['Dataset-triggered DAG', 'ExternalTaskSensor', 'Dynamic Task Mapping', 'catchup + max_active_runs=1'],
+                  scenarios: [
+                    { scenario: 'Silver DAG should run whenever a bronze silver-ready Delta table snapshot appears, regardless of clock.', correct: 0, explanation: 'A Dataset produced by the bronze consumer triggers this DAG — data-triggered, not time-triggered. This is the Airflow 2.4+ idiomatic data dependency.', wrong: { 1: 'A sensor is a polling workaround, not the modern data-Driven pattern.', 2: 'Fan-out is orthogonal to the trigger.', 3: 'Catchup governs missed schedule runs, not data triggers.' } },
+                    { scenario: 'An ops DAG must know that bronze at 6am has succeeded before it runs a cleanup job.', correct: 1, explanation: 'ExternalTaskSensor (or a Datasets alternative if you have control) explicitly waits for the upstream task\'s state at a matching logical date.', wrong: { 0: 'Datasets are data-driven; this is a time/clock-aligned dependency.', 2: 'Fan-out is unrelated to cross-DAG synchronisation.', 3: 'Catchup is about missing history, not cross-DAG dependencies.' } },
+                    { scenario: 'One parent task produces 200 chunk IDs, each chunk gets processed in parallel.', correct: 2, explanation: 'Dynamic Task Mapping (Airflow 2.3+) expands at runtime into N mapped task instances from a task\'s output — no DAG rewrite per chunk count.', wrong: { 0: 'A single-run DAG has no concept of dynamic fan-out.', 1: 'Sensors are waits, not fan-out mechanisms.', 3: 'Catchup schedules missed intervals; it does not map tasks.' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'realworld',
+            title: 'Real-world usage',
+            blocks: [
+              {
+                type: 'p',
+                text: 'Real standards: default_args centrally with retries=3 + exponential backoff; max_active_runs=1 on stateful pipelines; explicit catchup=True; Datasets for all silver→gold data dependencies (avoiding a zoo of ExternalTaskSensors); Dynamic Task Mapping for partition-level fan-out; and a per-DAG SLA/alerting setup so "DAG X was late" pages a human, rather than being discovered from a stale dashboard.',
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Catchup: scheduler runs missed intervals; a real backfill mechanism.',
+                  'DagRun / logical_date: one run per interval, with the interval as its identity.',
+                  'Dataset (Airflow 2.4+): data-driven trigger between DAGs.',
+                  'Dynamic Task Mapping (Airflow 2.3+): runtime fan-out per input value.',
+                  'SLA: Airflow deadline monitoring on a DagRun, independent of retries.',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'Retries are scheduler-driven and configurable per task with exponential backoff.',
+          'Backfill = catchup from schedule; safe only with per-interval idempotency.',
+          'Datasets (2.4+) are the idiomatic data-dependency mechanism; ExternalTaskSensor remains for time/clock-aligned sync.',
+          'Dynamic Task Mapping gives runtime fan-out for partition-level parallelism.',
+          'max_active_runs=1 + dagrun_timeout protects stateful pipelines from a backfill thundering herd.',
+        ],
+        terminology: [
+          { term: 'Catchup', def: 'Scheduler re-running missed schedule intervals' },
+          { term: 'Dataset', def: 'Airflow 2.4+ trigger artefact between DAGs' },
+          { term: 'Dynamic Task Mapping', def: 'Runtime fan-out of a task per input item' },
+          { term: 'SLA', def: 'Deadline-based monitoring on runs' },
+          { term: 'ExternalTaskSensor', def: 'Cross-DAG dependency via task state polling' },
+        ],
+        mentalModel: 'Airflow is the shift manager: retries, backfills and hand-offs are what the manager does — never the cooking.',
+        thirtySecondAnswer:
+          'Airflow’s orchestration machinery: per-task retries with exponential backoff (scheduler-driven; execution_timeout as a hard kill for hung tasks), backfill via catchup=True which re-runs every missed interval and requires per-interval idempotency, and Datasets (Airflow 2.4+) as the idiomatic data-driven cross-DAG dependency. Dynamic Task Mapping gives runtime fan-out per input value — e.g. one mapped task per day-partition. Guardrails I always set: max_active_runs=1 on stateful pipelines (prevents watermark races during catchup), dagrun_timeout, and SLA/alerting on each DAG. A backfill should be a deliberate, bounded action, not an unpausing accident.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'What is the precise semantic of catchup=True, and when would you turn it off?',
+            answer: 'catchup=True schedules a DagRun for every missed interval between start_date and now, in order — the mechanism behind backfills. Turn it off for DAGs where a historical catch-up is meaningless (freshness-only dashboards, one-off monitoring) or where a restart after a long pause would overwhelm downstream with a burst of concurrent runs.',
+            explanation: 'Mechanism + operational judgement.',
+            testing: 'Do they have a reason behind the flag value.',
+            commonWrong: 'Leaving catchup default and hoping.',
+          },
+          {
+            kind: 'concept',
+            question: 'What is Dynamic Task Mapping, and how does it differ from expanding tasks at DagRun-authoring time?',
+            answer: 'Dynamic Task Mapping (Airflow 2.3+) expands a task at runtime into N mapped task instances based on another task’s output — no DAG rewrite per input count. It is the idiomatic fan-out for partition-level processing or per-file handling when the count is not known until the run.',
+            explanation: 'Correct modern pattern identification.',
+            testing: 'Do they know 2.x idioms.',
+            commonWrong: 'Rewriting DAGs with N hardcoded tasks, or looping PythonOperator over a list at load time.',
+          },
+          {
+            kind: 'concept',
+            question: 'How does Airflow communicate small metadata between tasks, and what are its limits?',
+            answer: 'XComs pass small values (task IDs, file paths, small records) between tasks, backed by the metadata DB (or a custom XCom backend). It is not a data bus: the actual data flows outside Airflow (storage, warehouse). Anything > 1MB or so in XComs is an anti-pattern — pass a reference, not the data.',
+            explanation: 'Airflow’s data boundary.',
+            testing: 'Do they know what Airflow does and does not do.',
+            commonWrong: 'Passing large DataFrames through XComs.',
+          },
+          {
+            kind: 'scenario',
+            question: 'A DAG with 200 mapped tasks is failing at 150 for a transient API issue. What do you do?',
+            answer: 'Let Airflow retry the mapped tasks with their own retries (they are independent instances). If retries exhaust, rerun from the failed mapped task using the TaskInstance retry (Airflow 2.x allows re-running mapped tasks in place) instead of re-running the whole DAG. Check the mapped task’s dependency (each mapped instance runs independently so a partial rerun is safe).',
+            explanation: 'Modern 2.x mapped-task recovery.',
+            testing: 'Do they know how mapped tasks can be recovered.',
+            commonWrong: 'Re-running the whole DAG or starting from scratch.',
+          },
+          {
+            kind: 'scenario',
+            question: 'Two DAGs depend on the same upstream artefact; one must run the instant it appears, one needs a 30-minute delay. Design it.',
+            answer: 'Both are Dataset-triggered on the same Dataset (each with its own schedule), and the delayed one adds a 30-minute wait (a Timer/DatasetTriggerDelay or a scheduled lag in the DAG) before downstream work — because dataset triggering is per-consumer-DAG, the two consumers can have different latencies without changing the producer.',
+            explanation: 'Composable orchestration.',
+            testing: 'Do they design dependencies cleanly.',
+            commonWrong: 'Coupling them by timing logic in a single DAG or by a hacky sleep.',
+          },
+          {
+            kind: 'followup',
+            question: 'When is Airflow the wrong tool for orchestration, and what do you use instead?',
+            answer: 'For streaming/continuous workloads (Flink, Kafka Streams), for event-driven microservice orchestration (a proper workflow engine like Temporal or Step Functions is a better fit), and for high-frequency sub-minute trigger patterns. Also for ML pipelines that need lineage/artifact tracking, MLflow/Kubeflow/Prefect/Dagster may fit better. Airflow is best for scheduled batch orchestration with a rich ecosystem of operators.',
+            explanation: 'Tool-boundary judgement.',
+            testing: 'Do they reach for the right tool.',
+            commonWrong: 'Trying to do streaming or event-driven workflows in Airflow.',
+          },
+        ],
+        sources: [
+          { label: 'Airflow best practices', url: 'https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html' },
+          { label: 'Airflow Datasets', url: 'https://airflow.apache.org/docs/apache-airflow/stable/concepts/datasets.html' },
+          { label: 'Dynamic Task Mapping', url: 'https://airflow.apache.org/docs/apache-airflow/stable/concepts/dynamic-task-mapping.html' },
+        ],
+      },
+      {
+        id: 'data-airflow-ops',
+        title: 'Sensors, Deferrables & Testing DAGs',
+        priority: 'good',
+        minutes: 11,
+        summary:
+          'DAG code runs at deploy time, tasks run at schedule time — most classic Airflow bugs come from doing expensive or side-effecting work in top-level code. Sensing, deferrable operators, and testability are the operational craft.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'Top-level DAG code is the map pinned on the wall: it is read every time the scheduler looks. Putting expensive calls there is like the wall map phoning the kitchen every 30 seconds — you pay for it on every scheduler tick, even when nothing runs.',
+              },
+              {
+                type: 'callout',
+                tone: 'warn',
+                title: 'Top-level code is parsed constantly',
+                text: 'The scheduler parses DAG files every few seconds. Any top-level call to a database, S3 list, or expensive computation is re-executed on every parse — this is the #1 cause of Airflow scheduler death spirals. Keep top-level code declarative: operators, sensors, hooks instantiation only; move I/O into @task callables.',
+              },
+              {
+                type: 'code',
+                lang: 'python',
+                caption: 'Bad vs good top-level code',
+                code: `# BAD — every scheduler parse hits S3 and Postgres
+if s3_key_exists("s3://lake/orders/"):
+    df = get_big_data_from_postgres()   # 2GB at top level!
+    ...build tasks from df...
+
+# GOOD — declarative at top level; I/O in tasks
+partitions = discover_partitions()      # cheap / cached / parameter-free
+with DAG(...) as dag:
+    wait = S3KeySensor(task_id="wait", ...)
+
+    @task
+    def load_data():
+        client = get_postgres_hook()      # hook instantiated inside task
+        return list_partitions()
+`,
+              },
+              {
+                type: 'diagram',
+                id: 'steppedflow',
+                props: {
+                  steps: [
+                    { node: 'Scheduler tick', packet: 'parse DAG file', narration: 'Top-level code runs', detail: 'Every few seconds; cheap and side-effect-free only if you kept it declarative.' },
+                    { node: 'Plain sensor', packet: 'poke loop', narration: 'Worker slot held while waiting', detail: 'A classic sensor occupies a worker slot and polls every poke_interval — at scale, hundreds of these starve the worker pool.' },
+                    { node: 'Deferrable sensor', packet: 'async trigger', narration: 'Frees the worker', detail: 'The Triggerer process polls on your behalf and resumes the task when the condition fires; only sensible for I/O-bound waits.' },
+                    { node: 'Task executes', packet: 'real work', narration: 'I/O and compute here', detail: 'Hooks, connections and secrets resolve inside the task context, not at parse time.' },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'internals',
+            title: 'Sensing patterns and testability',
+            blocks: [
+              {
+                type: 'steps',
+                title: 'Sensor design in production',
+                steps: [
+                  { title: 'Prefer event-driven over file-poking', detail: 'Datasets (artifact-driven triggers), Kafka-based triggers or a webhook that advances a state — polling for a file is a symptom of missing event infrastructure, and becomes a stability cost at scale.' },
+                  { title: 'Deferrable for long waits', detail: 'timeout in minutes + poke_interval tuned; deferrable=True frees the worker while the Triggerer polls. Use for waits longer than ~1 minute.' },
+                  { title: 'Bound waits explicitly', detail: 'timeout (fail loudly) and mode reschedule so a sensor that waits is visible in the UI and does not block forever.' },
+                  { title: 'Sensors are tasks too', detail: 'They get retries and SLAs like any operator; a sensor failing is often the earliest signal the upstream broke — make the alert useful (mention the file/pattern, not just "sensor timed out").' },
+                ],
+              },
+              {
+                type: 'code',
+                lang: 'python',
+                caption: 'Testing a DAG: parse, structure, and task-level unit tests',
+                code: `# DAG integrity test (pytest)
+from airflow.models import DagBag
+
+def test_no_import_errors():
+    dag_bag = DagBag(include_examples=False)
+    assert not dag_bag.import_errors, dag_bag.import_errors
+
+def test_dag_structure():
+    dag_bag = DagBag(include_examples=False)
+    dag = dag_bag.get_dag("orders_daily_silver")
+    assert dag is not None
+    assert dag.task_ids == ["wait_for_raw", "build_silver"]
+    assert dag.dependencies()["wait_for_raw"] == {"build_silver"}
+
+# Task-level unit test — call the task callable directly, no scheduler
+def test_sessionise_gap_rule():
+    assert sessionise_gap(prev_ts, event_ts=prev_ts + timedelta(minutes=29)) == 0
+    assert sessionise_gap(prev_ts, event_ts=prev_ts + timedelta(minutes=31)) == 1`,
+              },
+              {
+                type: 'qa',
+                question: 'What is the difference between mode="poke" and mode="reschedule" for a sensor?',
+                answer: 'poke holds a worker slot and continuously polls (fine for short waits); reschedule releases the worker between pokes and is re-queued by the scheduler (better for long waits). Deferrable sensors combine polling efficiency with slot release via the Triggerer.',
+              },
+            ],
+          },
+          {
+            id: 'realworld',
+            title: 'Real-world usage',
+            blocks: [
+              {
+                type: 'diagram',
+                id: 'picker',
+                props: {
+                  title: 'Which pattern?',
+                  options: ['Plain sensor', 'Deferrable sensor', 'Dataset trigger', 'Event-driven from webhook'],
+                  scenarios: [
+                    { scenario: 'Waiting on a file that lands within 5 minutes of schedule, poking every 30s.', correct: 0, explanation: 'A plain poke sensor in reschedule mode is the cheapest correct pattern — short, bounded waits do not deserve deferrable or infrastructure-driven complexity.', wrong: { 2: 'Dataset triggers change the producer contract; unnecessary for a 5-minute wait.', 3: 'Building a webhook path where a simple sensor suffices is over-engineering.', 1: 'Deferrable setup (Triggerer) costs more than a 5-minute reschedule wait at this cadence.' } },
+                    { scenario: 'Waiting up to 6 hours for a partner file; 50 such sensors across the estate.', correct: 1, explanation: 'Deferrable sensors: 50 six-hour waits would otherwise occupy 50 worker slots — the Triggerer polls asynchronously, freeing real workers for actual work.', wrong: { 0: '50 worker slots held for 6 hours each starves the pool — a stability incident.', 2: 'Dataset triggers require the partner to be in your Airflow system.', 3: 'Webhook infrastructure for a file-arrival wait is over-build.' } },
+                    { scenario: 'A silver table is refresh-ready whenever a Spark job finishes, independent of clock time.', correct: 2, explanation: 'Datasets: the Spark job produces a Dataset (table ref), and this DAG triggers on that Dataset — data-driven rather than cron or polling.', wrong: { 0: 'A sensor would poll for a file; datasets are the idiomatic 2.4+ mechanism.', 1: 'Deferrable still polls; a Dataset trigger is cleaner.', 3: 'Webhooks are an external integration pattern, not needed here.' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Dag parse: scheduler reading top-level DAG code, frequent.',
+                  'mode="poke" / "reschedule": sensor worker-slot behaviour.',
+                  'Deferrable operator: async task via Triggerer, frees worker slot.',
+                  'Triggerer: process running async deferrable waits.',
+                  '@task decorator: TaskFlow API for task callables.',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'Top-level DAG code runs on every scheduler parse — keep it declarative, no I/O.',
+          'Plain sensors hold worker slots; deferrable sensors and Dataset triggers are the scale answer.',
+          'Bound sensor waits with timeout and alert on failure with actionable detail.',
+          'DAG integrity tests (DagBag import, structure) and @task unit tests are the real test surface.',
+          'Hooks, connections and secrets instantiate inside task callables, never at parse time.',
+        ],
+        terminology: [
+          { term: 'Dag parse', def: 'Periodic reading of DAG files by the scheduler' },
+          { term: 'Deferrable operator', def: 'Async operator releasing worker slots to the Triggerer' },
+          { term: 'Triggerer', def: 'Async event loop process for deferrable waits' },
+          { term: 'TaskFlow API', def: '@task-decorated Python callables as tasks' },
+          { term: 'DagBag', def: 'Test helper loading DAGs for integrity tests' },
+        ],
+        mentalModel: 'The wall map is read every few seconds — put no phone calls in it.',
+        thirtySecondAnswer:
+          'Two operational rules: keep top-level DAG code declarative because the scheduler parses it constantly (any I/O at top level re-executes per parse — the classic scheduler death spiral), and scale sensor waits correctly: plain sensors hold worker slots, deferrable sensors hand the wait to a Triggerer, and Dataset triggers replace polling entirely with data-driven dependencies. For testing, I use DagBag integrity tests (no import errors, structure as expected) plus direct unit tests of @task callables with dependencies mocked. Hooks and secrets resolve inside task callables, never at parse time.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'Why does putting I/O in top-level DAG code break the Airflow scheduler?',
+            answer: 'The scheduler re-parses DAG files on a short interval to detect changes; top-level code is therefore executed repeatedly. A DB query or S3 list at top level runs on every parse, multiplying load across the scheduler and, with latency, can cause the parser to fall behind and restart — a scheduler death spiral. Keep it declarative; move I/O into task callables.',
+            explanation: 'The most common Airflow production bug.',
+            testing: 'Do they know what the scheduler actually does.',
+            commonWrong: 'Not knowing that top-level code re-runs per parse.',
+          },
+          {
+            kind: 'concept',
+            question: 'Plain sensor vs deferrable sensor — what does each actually cost?',
+            answer: 'A plain sensor occupies a full worker slot while polling; a deferrable sensor hands the wait to the Triggerer process, freeing the worker for real work — it costs a bit more machinery (a Triggerer deployment) but pays off whenever waits are long or numerous. Rule of thumb: plain for sub-minute waits at small volume, deferrable for minutes-plus waits or dozens of concurrent sensors.',
+            explanation: 'The resource-cost framing.',
+            testing: 'Do they know the worker-slot model.',
+            commonWrong: 'Treating them as interchangeable.',
+          },
+          {
+            kind: 'concept',
+            question: 'How would you test a DAG in CI before it deploys?',
+            answer: 'Three layers: (1) integrity test via DagBag — no import errors, all DAGs parse; (2) structure test — expected task ids and dependencies; (3) unit tests of task callables with mocked hooks. Optionally a dry-run (airflow dags test with a known date in a staging environment) for full integration. This catches 90% of real bugs before deploy, particularly import-time top-level code issues.',
+            explanation: 'Testing strategy for orchestrators.',
+            testing: 'Do they have a testing practice.',
+            commonWrong: 'Only testing in staging by running the DAG blind.',
+          },
+          {
+            kind: 'scenario',
+            question: '20 sensors are waiting for various files across the estate and the worker pool is starved; jobs are queueing behind waiters. What do you do?',
+            answer: 'Move the long-wait sensors to deferrable (or Datasets where the producer can publish) so they release worker slots, and/or set mode="reschedule" with a bounded timeout. Medium-term: prefer event-driven triggers over file polling. Monitor: worker slots in use and the ratio of sensor-holding time to actual work.',
+            explanation: 'Worker-starvation remediation.',
+            testing: 'Real scale-up skill.',
+            commonWrong: 'Adding more workers to accommodate more sensors.',
+          },
+          {
+            kind: 'scenario',
+            question: 'A DagRun has been running 6 hours; one task is hung on a stuck DB connection and not failing. What is your fix — short term and structural?',
+            answer: 'Short term: kill/mark the task failed (clear it and let retries handle it, or abort the run and restart it). Structural: set execution_timeout per task so Airflow force-fails hung tasks, and add a heartbeat/timeout on the downstream resource (connection pool settings, read timeouts) so failure surfaces at the resource, not at the DAG.',
+            explanation: 'Timeout hygiene.',
+            testing: 'Operational resilience.',
+            commonWrong: 'Only restarting the task without setting execution_timeout.',
+          },
+          {
+            kind: 'followup',
+            question: 'When would you choose Prefect/Dagster/Temporal over Airflow?',
+            answer: 'Prefect/Dagster when you want strong typing, data-aware orchestration, a cleaner developer experience, or asset-based lineage (Dagster) rather than Airflow’s task-graph model. Temporal when orchestration is about long-running application workflows with human steps and retries inside code, not scheduled batch pipelines. Airflow remains the default for scheduled batch orchestration with an existing rich operator ecosystem.',
+            explanation: 'Tool-fit judgement.',
+            testing: 'Do they design from requirements.',
+            commonWrong: 'Treating orchestrators as interchangeable.',
+          },
+        ],
+        sources: [
+          { label: 'Airflow TaskFlow', url: 'https://airflow.apache.org/docs/apache-airflow/stable/tutorial/taskflow.html' },
+          { label: 'Airflow deferrable operators', url: 'https://airflow.apache.org/docs/apache-airflow/stable/concepts/deferring.html' },
         ],
       },
     ],
@@ -6062,6 +6879,218 @@ WHEN NOT MATCHED
         sources: [
           { label: 'dbt tests', url: 'https://docs.getdbt.com/docs/build/tests' },
           { label: 'Flink allowed lateness', url: 'https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/datastream/operators/windows/' },
+        ],
+      },
+      {
+        id: 'data-freshness-recovery',
+        title: 'Freshness, Observability & Recovery',
+        priority: 'must',
+        minutes: 13,
+        summary:
+          'Reliability is measured, not asserted: freshness and completeness metrics as SLOs with owners, an alerting policy that separates staleness-informed from staleness-broken, and a recovery playbook for when the pipeline fails anyway.',
+        sections: [
+          {
+            id: 'simple',
+            title: 'What is this, simply',
+            blocks: [
+              {
+                type: 'analogy',
+                text: 'A dashboard that lies is worse than no dashboard. Freshness SLAs are the "sell-by" date on a carton; monitoring is the shop that pulls it from the shelf and calls the supplier before a customer complains.',
+              },
+              {
+                type: 'table',
+                headers: ['Metric', 'Question', 'Typical SLO pattern'],
+                rows: [
+                  ['Freshness', 'How far behind reality is this table?', 'p99 staleness < 30 min for dashboards, < 5 min for alerting'],
+                  ['Completeness', 'Are expected rows present?', 'Count within N% of rolling baseline; no full-day gaps'],
+                  ['Uniqueness', 'Are keys unique?', '0% duplicate on primary keys (blocking)'],
+                  ['Validity', 'Are values in expected ranges?', 'Quarantine rate < threshold; semantic rules pass'],
+                  ['Lineage freshness', 'Did the producer publish?', 'Last publish timestamp within X of schedule'],
+                ],
+              },
+              {
+                type: 'diagram',
+                id: 'steppedflow',
+                props: {
+                  steps: [
+                    { node: 'Pipeline runs', packet: 'rows written', narration: 'Normal execution', detail: 'Each run exports metrics: rows written, duration, quarantine count, latest event_ts.' },
+                    { node: 'Metrics exported', packet: 'Prometheus/Grafana/Datadog', narration: 'Time series with labels', detail: 'Labels: table, zone (bronze/silver/gold), owner team, SLA class. Metrics without labels are un-triageable.' },
+                    { node: 'SLA evaluation', packet: 'p99 staleness', narration: 'Compare with committed SLO', detail: 'Two alert classes: "running late, still within SLO" (inform, no page) and "SLO breached" (page owner).' },
+                    { node: 'Alert routes to owner', packet: 'on-call routing', narration: 'Ownership routing', detail: 'Producer-side incidents page the producer team; consumer-side (gold/BI) incidents page the data platform team.' },
+                    { node: 'Recovery playbook', packet: 'runbook', narration: 'Fix-and-replay', detail: 'Backfill affected windows idempotently; verify with reconciliation; publish a postmortem with a preventive change.' },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: 'internals',
+            title: 'Monitoring design and the recovery playbook',
+            blocks: [
+              {
+                type: 'steps',
+                title: 'Building the monitoring layer',
+                steps: [
+                  { title: 'Publish per-table metrics from every run', detail: 'rows_written, duration, error_count, quarantine_count, latest_event_ts. Export via a statsd/metrics hook in the pipeline, not ad-hoc shell scripts.' },
+                  { title: 'Freshness is a query-time concept', detail: 'Measure max(event_ts) or max(ingested_at) against now — not "last successful Airflow task" which lies when the task runs but produced empty output.' },
+                  { title: 'Two-tier alerting', detail: 'Warning at 80% of SLA (Slack, no page), breach at 100% (page owner). An alert that always pages the wrong team becomes ignored — routing matters more than the alert itself.' },
+                  { title: 'Runbooks per pipeline', detail: 'A runbook for each critical pipeline: what the SLA is, what the most likely failures are (common patterns with links), and the exact recovery steps with the affected date ranges.' },
+                  { title: 'Postmortems with preventive changes', detail: 'A real postmortem names a bug fixed (a missing test, an unbounded state, a skipped quarantine rate) — not "we are more careful now".' },
+                ],
+              },
+              {
+                type: 'code',
+                lang: 'sql',
+                caption: 'Freshness check (and its two failure signatures)',
+                code: `-- A gold/BI table freshness query — run by monitoring, not by the pipeline
+SELECT
+  MAX(event_ts) AS latest_event_ts,
+  TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), MAX(event_ts), MINUTE) AS staleness_min,
+  COUNT(*) AS row_count_today
+FROM gold_revenue_hourly
+WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 25 HOUR;
+
+-- Signature 1: latest_event_ts is fresh but row_count near 0
+--   → producer is publishing empty rows; upstream silent failure
+-- Signature 2: staleness_min grows steadily but never "fails"
+--   → consumer lag; the alert is on slope, not threshold`,
+              },
+              {
+                type: 'qa',
+                question: 'What is the difference between a data-quality metric and a data-reliability metric?',
+                answer: 'Quality is about correctness of the values (validity, uniqueness, referential integrity). Reliability is about delivery (freshness, completeness, uptime of the pipeline). Both are SLAs and both need owners — conflating them makes incidents un-triageable ("is this a producer bug or a pipeline bug?").',
+              },
+              {
+                type: 'diagram',
+                id: 'clicktree',
+                props: {
+                  root: {
+                    name: '🚨 Incident: "dashboard numbers look wrong"',
+                    note: 'Triage order: is it stale, wrong, or both? Each answer has a different playbook.',
+                    children: [
+                      { name: 'Stale (freshness breached)', note: 'No rows for hours. Check: producer publishing? pipeline running? consumer lag? Sink availability. Recovery: after the fix, backfill the missing interval idempotently and verify with a reconciliation count.',
+                        children: [
+                          { name: 'Producer-side failure', note: 'No events emitted, or the schema broke. Page the producer; the lake holds nothing new to model — the fix is upstream.' },
+                          { name: 'Pipeline-side failure', note: 'Producer fine, pipeline stuck (consumer lag stuck, sink unavailable). Fix the pipeline, replay the buffered offsets.' },
+                        ] },
+                      { name: 'Wrong values', note: 'Fresh rows but wrong aggregates. Check: duplicates, null coalesce, late-event window boundary, dimension-mapping bug, or an MV that drifted from its base table. Fix at the affected layer, add a test, and correct the published table.' },
+                      { name: 'A data contract violation', note: 'A new producer shape broke silver. Quarantine + versioned migration: bronze is untouched, so historical replays remain correct.' },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+          {
+            id: 'realworld',
+            title: 'Real-world usage',
+            blocks: [
+              {
+                type: 'diagram',
+                id: 'picker',
+                props: {
+                  title: 'Incident triage',
+                  options: ['Freshness breach, page owner', 'Soft drift, alert only', 'Contract violation, quarantine', 'Publish stale as-is'],
+                  scenarios: [
+                    { scenario: 'gold_revenue_hourly last refreshed 3 hours ago; SLA is 30 min.', correct: 0, explanation: 'SLO breach: page the owner with the table, the breach duration, and a pointer to the runbook; then fix-and-replay the missing window idempotently.', wrong: { 2: 'Contract violations are a specific class; staleness of a gold table is pipeline/producer latency.', 1: 'A 6x SLA miss is a breach, not a soft drift — alerting without a page is the "everyone ignores the alert" failure mode.', 3: 'Publishing stale data silently is worse than a broken freshness SLO — consumers lose trust permanently.' } },
+                    { scenario: 'The `device_class` null rate rose from 2% to 25% over 3 days.', correct: 1, explanation: 'Soft drift: alert the producer owner for investigation without blocking the pipeline — the data is analytically usable, the trend matters more than a hard fail.', wrong: { 0: 'Blocking the pipeline for a non-key field breaks the SLA unnecessarily.', 2: 'Quarantining 25% of events would silently drop real analytics value.', 3: 'Ignoring it without an alert is the silent-drift anti-pattern.' } },
+                    { scenario: 'silver_orders rejects 800 rows in one hour for a null order_id (previously 0).', correct: 2, explanation: 'A blocking-class contract violation: quarantine with error detail, alert the producer, and treat the null-key PR as a producer bug — silver continues with the good rows, the bad rows are auditable.', wrong: { 3: 'Publishing those rows would corrupt joins downstream.', 1: 'This is a null-rate spike on a key, not a soft drift.', 0: 'Blocking-class is right for key violations — the answer is a quarantine + alert, not a broad page.' } },
+                  ],
+                },
+              },
+              {
+                type: 'p',
+                text: 'A production reliability standard: every gold table has an SLO (freshness + completeness), a named owner, and a runbook; every pipeline run exports metrics; monitoring evaluates SLOs on a schedule; incidents route to the owner not to a shared channel. The measure of a mature data platform is not "no failures" — it is "failures are visible within minutes and recovered within the SLA, every time".',
+              },
+            ],
+          },
+          {
+            id: 'terminology',
+            title: 'Terminology check',
+            blocks: [
+              {
+                type: 'list',
+                items: [
+                  'Staleness: current_time − max(event_ts) in the serving table.',
+                  'SLO on freshness: the committed p99 staleness for a table.',
+                  'Runbook: the per-pipeline incident playbook with recovery steps.',
+                  'Reconciliation: verification that recovery produced the expected row/aggregate counts.',
+                  'Attribution: which team owns a failing metric (producer vs platform vs BI).',
+                ],
+              },
+            ],
+          },
+        ],
+        takeaways: [
+          'Freshness is a query-time metric (max event_ts vs now), not "last successful Airflow task".',
+          'Two-tier alerting: warning before SLA, breach at SLA, routed to the owner.',
+          'Recovery is idempotent backfill of the affected window plus reconciliation verification.',
+          'Runbooks per pipeline are what make incidents routine rather than heroic.',
+          'Every incident postmortem names a preventive change, not a good intention.',
+        ],
+        terminology: [
+          { term: 'Staleness', def: 'Gap between now and the latest event in the serving table' },
+          { term: 'SLO', def: 'Service level objective per table, measured by monitoring' },
+          { term: 'Runbook', def: 'Documented recovery playbook per pipeline' },
+          { term: 'Reconciliation', def: 'Verify recovered data matches expected counts/aggregates' },
+          { term: 'Owner routing', def: 'Alerts routed to the responsible team' },
+        ],
+        mentalModel: 'A sell-by date (SLO) on a carton plus a shop that pulls bad cartons and calls the supplier.',
+        thirtySecondAnswer:
+          'Reliability is a monitoring layer on top of the pipeline: every run exports rows, duration, quarantine count and latest event timestamp; a scheduled job evaluates freshness and completeness SLOs per gold table (p99 staleness against now, counts against a rolling baseline) with two-tier alerting routed to the named owner. "Fresh" means measured from event data, not from a successful Airflow task. Recovery is an idempotent backfill of the affected window followed by reconciliation; runbooks per pipeline make this routine, and every postmortem names a preventive change. Silent drift is a first-class metric — a number that is quietly wrong is worse than a loud failure.',
+        interview: [
+          {
+            kind: 'concept',
+            question: 'Why is freshness measured from event data rather than from a "last successful pipeline task" timestamp?',
+            answer: 'Because a task can succeed while producing empty output, or be fresh in Airflow but stale in its data (a watermark that stopped advancing, an idle source). Max(event_ts) in the serving table — compared against now — is the only definition that reflects what a dashboard actually sees.',
+            explanation: 'Root-cause reasoning.',
+            testing: 'Does the candidate understand reliability engineering.',
+            commonWrong: 'Measuring freshness from Airflow task state.',
+          },
+          {
+            kind: 'concept',
+            question: 'How do you design an alerting layer that people actually trust?',
+            answer: 'Metrics with labels (table, zone, owner, SLA class), two-tier alerting (inform at 80% of SLA, page at breach), routing to the owner rather than a shared channel, and every alert linking to a runbook with the most likely causes. Alerts that page the wrong team or that repeat without action become ignored — trust is a routing and ownership problem, not a threshold problem.',
+            explanation: 'Operational design.',
+            testing: 'Have they been on call or designed SLOs.',
+            commonWrong: 'One-size alerts to a shared channel.',
+          },
+          {
+            kind: 'concept',
+            question: 'How do you verify a recovery actually worked?',
+            answer: 'Reconciliation: compare the recovered window’s row count, key aggregates, and cross-source counts against both the source and a known-good prior run (or the batch truth for hybrid pipelines). If it matches within tolerance, close the incident; if not, the fix was partial — re-run with the corrected window. An unreconciled recovery is an unfixed incident.',
+            explanation: 'Verification discipline.',
+            testing: 'Do they close incidents properly.',
+            commonWrong: 'Declaring fixed because the pipeline ran.',
+          },
+          {
+            kind: 'scenario',
+            question: 'A revenue dashboard number has been quietly wrong for two weeks; nobody noticed until finance flagged it. What is the postmortem about?',
+            answer: 'Root cause is almost always a missing quality metric: a semantic rule (revenue > 0, referential integrity to the dim, or one-definition-of-revenue) was not in the monitoring layer, so silent drift was invisible. Preventive change: add the semantic test to the dbt suite, add the corresponding monitoring metric with SLO and owner, and review whether other gold metrics have the same gap.',
+            explanation: 'Root cause at the monitoring layer.',
+            testing: 'Do they postmortem to a preventive mechanism.',
+            commonWrong: 'Blaming "upstream data" or "the analyst".',
+          },
+          {
+            kind: 'scenario',
+            question: 'A producer team’s pipeline outage means a 4-hour gap in silver_orders. The contract says data may be late, never lost. Design and describe the recovery.',
+            answer: 'Bronze is append-only and nothing was lost at the lake; the gap exists in silver. Recovery: once the producer resumes, replay the affected date window (or Kafka offsets) through the same idempotent silver MERGE keyed by event_id, verify with reconciliation against the source counts (the producer confirms what it re-published), update the freshness SLA status, and publish an incident note with the affected windows. The contract promise holds because the lake never lost data — the replay is idempotent.',
+            explanation: 'Full recovery design under a contract constraint.',
+            testing: 'Do they design for the actual contract.',
+            commonWrong: 'Re-running the whole pipeline, or hoping the producer "sends it again" and calling it done.',
+          },
+          {
+            kind: 'followup',
+            question: 'How does monitoring differ for a streaming pipeline vs a batch one, in your design?',
+            answer: 'Streaming has continuous metrics (consumer lag, quarantine rate, watermark progress) evaluated on the same monitoring layer, but the SLA is about "last processed event within N minutes of now" rather than "the last run succeeded". Batch has a freshness SLA per run window. Both use the same tiered alerting and runbook pattern; the difference is whether you watch state (stream) or a run cadence (batch).',
+            explanation: 'Cross-paradigm monitoring design.',
+            testing: 'Do they adapt patterns.',
+            commonWrong: 'Trying to monitor a stream like a batch job.',
+          },
+        ],
+        sources: [
+          { label: 'SRE workbook (SLOs)', url: 'https://sre.google/workbook/implementing-slos/' },
+          { label: 'dbt cloud notifications & observability', url: 'https://docs.getdbt.com/docs/deploy/job-notifications' },
         ],
       },
     ],
