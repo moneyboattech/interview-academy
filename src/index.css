@@ -1,0 +1,118 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+  --color-accent-50: #eef4ff;
+  --color-accent-100: #dbe6ff;
+  --color-accent-300: #93b4ff;
+  --color-accent-400: #6091ff;
+  --color-accent-500: #3b6ef6;
+  --color-accent-600: #2450d8;
+  --color-accent-700: #1d3fae;
+  --color-accent-800: #1a347e;
+  --color-surface: #ffffff;
+  --color-surface-2: #f7f8fa;
+  --color-surface-3: #eef0f3;
+  --color-ink: #16181d;
+  --color-ink-2: #3d434d;
+  --color-ink-3: #6b7280;
+  --color-line: #e5e7eb;
+  --color-cloud: #2f76bc;
+  --color-data: #0f766e;
+  --color-dotnet: #7c3aed;
+}
+
+:root {
+  --bg: #fbfbfc;
+  --bg-panel: #ffffff;
+  --bg-inset: #f1f3f6;
+  --border: #e4e7ec;
+  --text: #171a20;
+  --text-2: #4b5563;
+  --text-3: #8a94a3;
+  --accent: #3b6ef6;
+  --accent-soft: #e9efff;
+  --code-bg: #f6f8fa;
+  --code-border: #e4e7ec;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0d0f13;
+  --bg-panel: #13161b;
+  --bg-inset: #1a1e25;
+  --border: #262b33;
+  --text: #e7eaf0;
+  --text-2: #a3adbd;
+  --text-3: #6b7684;
+  --accent: #6091ff;
+  --accent-soft: #1c2436;
+  --code-bg: #171b22;
+  --code-border: #262b33;
+  color-scheme: dark;
+}
+
+html {
+  font-size: 16px;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  border-color: var(--border);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 8px;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.anim-fade-up {
+  animation: fade-up 0.35s ease both;
+}
+
+@keyframes dash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+.flow-line {
+  stroke-dasharray: 6 6;
+  animation: dash 0.8s linear infinite;
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.pulse-soft {
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}
